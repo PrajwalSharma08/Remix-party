@@ -220,7 +220,7 @@ export default function TunePage() {
             <p className="text-sm font-semibold uppercase tracking-widest text-white/45">
               TRACK {(index % songs.length) + 1} OF {songs.length}
             </p>
-            <h2 className="mt-2 font-display text-5xl uppercase leading-none text-white md:text-6xl">
+            <h2 className="mt-2 font-display text-3xl uppercase leading-none text-white md:text-5xl">
               {currentSong.title}
             </h2>
             <p className="mt-2 text-xl text-white/60">{currentSong.artist}</p>

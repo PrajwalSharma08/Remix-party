@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CloseSvg, PauseBarsSvg } from "@/components/Icons";
+import { JogWheel } from "@/components/JogWheel";
 import { WaveformBar } from "@/components/WaveformBar";
 import { BRAND } from "@/config/brand";
 import { SONGS } from "@/data/songs";
@@ -43,13 +44,6 @@ interface YTNamespace {
       };
     }
   ) => YTPlayer;
-  PlayerState?: {
-    ENDED: number;
-    PLAYING: number;
-    PAUSED: number;
-    BUFFERING: number;
-    CUED: number;
-  };
 }
 
 declare global {
@@ -64,8 +58,14 @@ interface LiveDjPlayerProps {
   summaryLabel: string;
   onChangeAnswers: () => void;
   onExitSet: (played: Song[]) => void;
-  onUpdateSongHooks: (songId: string, hookStart: number, hookEnd: number) => void;
+  onUpdateSongHooks: (
+    songId: string,
+    hookStart: number,
+    hookEnd: number
+  ) => void;
 }
+
+const VU_SEGMENTS = 12;
 
 export function LiveDjPlayer({
   initialQueue,
@@ -79,18 +79,24 @@ export function LiveDjPlayer({
   const [liveDeck, setLiveDeck] = useState<"A" | "B">("A");
   const [isPaused, setIsPaused] = useState(false);
   const [playFull, setPlayFull] = useState(false);
-  const [currentTime, setCurrentTime] = useState(
-    initialQueue[0]?.hookStart ?? 0
-  );
-  const [durationSec, setDurationSec] = useState(
-    initialQueue[0]?.durationSec ?? 200
-  );
+  const [loopHook, setLoopHook] = useState(false);
+
+  // Equal-power hardware mixer controls: crossfader 0 (Deck A) .. 100 (Deck B)
+  const [crossfader, setCrossfader] = useState(0);
+  const [volA, setVolA] = useState(100);
+  const [volB, setVolB] = useState(100);
+
+  const [timeA, setTimeA] = useState(initialQueue[0]?.hookStart ?? 0);
+  const [timeB, setTimeB] = useState(initialQueue[1]?.hookStart ?? 0);
+  const [durA, setDurA] = useState(initialQueue[0]?.durationSec ?? 200);
+  const [durB, setDurB] = useState(initialQueue[1]?.durationSec ?? 200);
+  const [vuTick, setVuTick] = useState(0);
+
   const [agentMsg, setAgentMsg] = useState(
     initialQueue[0]
       ? `Cutting at ${formatTime(initialQueue[0].hookEnd)}, holding the energy`
       : "Queue ready"
   );
-  const [sweepKey, setSweepKey] = useState(0);
   const [exitArmed, setExitArmed] = useState(false);
   const [autoplayNeeded, setAutoplayNeeded] = useState(false);
   const [playNextOpen, setPlayNextOpen] = useState(false);
@@ -103,14 +109,24 @@ export function LiveDjPlayer({
 
   const deckARef = useRef<YTPlayer | null>(null);
   const deckBRef = useRef<YTPlayer | null>(null);
+  const audioARef = useRef<HTMLAudioElement | null>(null);
+  const audioBRef = useRef<HTMLAudioElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
   const readyARef = useRef(false);
   const readyBRef = useRef(false);
   const isTransitioningRef = useRef(false);
+  const standbyStartedRef = useRef(false);
+
   const queueRef = useRef(queue);
   const indexRef = useRef(currentIndex);
   const liveDeckRef = useRef(liveDeck);
   const playFullRef = useRef(playFull);
+  const loopHookRef = useRef(loopHook);
   const isPausedRef = useRef(isPaused);
+  const crossfaderRef = useRef(crossfader);
+  const volARef = useRef(volA);
+  const volBRef = useRef(volB);
 
   useEffect(() => {
     queueRef.current = queue;
@@ -125,43 +141,137 @@ export function LiveDjPlayer({
     playFullRef.current = playFull;
   }, [playFull]);
   useEffect(() => {
+    loopHookRef.current = loopHook;
+  }, [loopHook]);
+  useEffect(() => {
     isPausedRef.current = isPaused;
   }, [isPaused]);
+  useEffect(() => {
+    crossfaderRef.current = crossfader;
+  }, [crossfader]);
+  useEffect(() => {
+    volARef.current = volA;
+  }, [volA]);
+  useEffect(() => {
+    volBRef.current = volB;
+  }, [volB]);
 
-  const currentSong = queue[currentIndex] ?? null;
+  // Fixed hardware deck assignments: Deck A is always Left, Deck B is always Right
+  const deckASong =
+    liveDeck === "A"
+      ? (queue[currentIndex] ?? null)
+      : (queue[currentIndex + 1] ?? null);
+  const deckBSong =
+    liveDeck === "B"
+      ? (queue[currentIndex] ?? null)
+      : (queue[currentIndex + 1] ?? null);
+
+  const liveSong = queue[currentIndex] ?? null;
   const nextSong = queue[currentIndex + 1] ?? null;
+  const upcomingCrate = queue.slice(currentIndex + 1, currentIndex + 6);
 
-  const getActivePlayer = useCallback(() => {
-    return liveDeckRef.current === "A" ? deckARef.current : deckBRef.current;
-  }, []);
+  const applyVolumes = useCallback(
+    (cfValue: number, vA: number, vB: number) => {
+      const ratio = Math.max(0, Math.min(1, cfValue / 100));
+      const gainA = Math.round(vA * Math.cos(ratio * Math.PI * 0.5));
+      const gainB = Math.round(vB * Math.sin(ratio * Math.PI * 0.5));
 
-  const cueSongOnDeck = useCallback(
-    (deck: "A" | "B", song: Song | null) => {
-      const player = deck === "A" ? deckARef.current : deckBRef.current;
-      const ready = deck === "A" ? readyARef.current : readyBRef.current;
-      if (!player || !ready || !song) return;
       try {
-        player.setVolume(0);
-        player.cueVideoById({
-          videoId: song.youtubeId,
-          startSeconds: song.hookStart,
-        });
+        deckARef.current?.setVolume(gainA);
+        deckBRef.current?.setVolume(gainB);
       } catch {
-        // Ignore cue errors if player is mid-init
+        // ignore
+      }
+      if (audioARef.current) {
+        audioARef.current.volume = Math.max(0, Math.min(1, gainA / 100));
+      }
+      if (audioBRef.current) {
+        audioBRef.current.volume = Math.max(0, Math.min(1, gainB / 100));
       }
     },
     []
   );
 
-  const finishParty = useCallback(() => {
+  const playDeck = useCallback((deck: "A" | "B", song: Song | null, seekSec?: number) => {
+    if (!song) return;
+    const startAt = seekSec ?? song.hookStart;
+    if (song.localAudioUrl) {
+      const yt = deck === "A" ? deckARef.current : deckBRef.current;
+      const audio = deck === "A" ? audioARef.current : audioBRef.current;
+      try {
+        yt?.pauseVideo();
+      } catch {
+        // ignore
+      }
+      if (audio) {
+        if (audio.src !== song.localAudioUrl) {
+          audio.src = song.localAudioUrl;
+        }
+        audio.currentTime = startAt;
+        void audio.play().catch(() => setAutoplayNeeded(true));
+      }
+      return;
+    }
+
+    const audio = deck === "A" ? audioARef.current : audioBRef.current;
+    audio?.pause();
+    const yt = deck === "A" ? deckARef.current : deckBRef.current;
+    const ready = deck === "A" ? readyARef.current : readyBRef.current;
+    if (!yt || !ready) return;
     try {
-      deckARef.current?.pauseVideo();
-      deckBRef.current?.pauseVideo();
+      yt.loadVideoById({ videoId: song.youtubeId, startSeconds: startAt });
+      yt.playVideo();
     } catch {
       // ignore
     }
+  }, []);
+
+  const pauseDeck = useCallback((deck: "A" | "B") => {
+    try {
+      const yt = deck === "A" ? deckARef.current : deckBRef.current;
+      const audio = deck === "A" ? audioARef.current : audioBRef.current;
+      yt?.pauseVideo();
+      audio?.pause();
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const cueDeck = useCallback((deck: "A" | "B", song: Song | null) => {
+    if (!song) return;
+    if (deck === "A") setTimeA(song.hookStart);
+    else setTimeB(song.hookStart);
+    if (deck === "A") setDurA(song.durationSec);
+    else setDurB(song.durationSec);
+
+    if (song.localAudioUrl) {
+      const audio = deck === "A" ? audioARef.current : audioBRef.current;
+      if (audio) {
+        audio.pause();
+        audio.src = song.localAudioUrl;
+        audio.currentTime = song.hookStart;
+      }
+      return;
+    }
+
+    const yt = deck === "A" ? deckARef.current : deckBRef.current;
+    const ready = deck === "A" ? readyARef.current : readyBRef.current;
+    if (!yt || !ready) return;
+    try {
+      yt.cueVideoById({
+        videoId: song.youtubeId,
+        startSeconds: song.hookStart,
+      });
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const finishParty = useCallback(() => {
+    pauseDeck("A");
+    pauseDeck("B");
     onExitSet(playedSongs);
-  }, [onExitSet, playedSongs]);
+  }, [onExitSet, pauseDeck, playedSongs]);
 
   const advanceTrack = useCallback(
     (reason: string) => {
@@ -174,69 +284,67 @@ export function LiveDjPlayer({
       }
 
       isTransitioningRef.current = true;
+      standbyStartedRef.current = false;
       const nextTrack = q[nextIdx];
       const outgoingDeck = liveDeckRef.current;
       const incomingDeck = outgoingDeck === "A" ? "B" : "A";
-      const outPlayer =
-        outgoingDeck === "A" ? deckARef.current : deckBRef.current;
-      const inPlayer =
-        incomingDeck === "A" ? deckARef.current : deckBRef.current;
-      const inReady =
-        incomingDeck === "A" ? readyARef.current : readyBRef.current;
 
-      setSweepKey((k) => k + 1);
+      // Start incoming deck at its hookStart
+      playDeck(incomingDeck, nextTrack, nextTrack.hookStart);
+
       setLiveDeck(incomingDeck);
       liveDeckRef.current = incomingDeck;
       setCurrentIndex(nextIdx);
       indexRef.current = nextIdx;
       setPlayFull(false);
       playFullRef.current = false;
+      setLoopHook(false);
+      loopHookRef.current = false;
       setIsPaused(false);
       isPausedRef.current = false;
-      setCurrentTime(nextTrack.hookStart);
-      setDurationSec(nextTrack.durationSec);
+
+      if (incomingDeck === "A") {
+        setTimeA(nextTrack.hookStart);
+        setDurA(nextTrack.durationSec);
+      } else {
+        setTimeB(nextTrack.hookStart);
+        setDurB(nextTrack.durationSec);
+      }
+
       setAgentMsg(
-        `${reason} · Cutting at ${formatTime(nextTrack.hookEnd)}, holding the energy`
+        `${reason} · Mixed into Deck ${incomingDeck} (Cut at ${formatTime(nextTrack.hookEnd)})`
       );
       setPlayedSongs((prev) =>
         prev.some((s) => s.id === nextTrack.id) ? prev : [...prev, nextTrack]
       );
 
-      try {
-        if (inPlayer && inReady) {
-          inPlayer.loadVideoById({
-            videoId: nextTrack.youtubeId,
-            startSeconds: nextTrack.hookStart,
-          });
-          inPlayer.setVolume(100);
-          inPlayer.playVideo();
-        }
-        if (outPlayer) {
-          outPlayer.setVolume(0);
-          setTimeout(() => {
-            try {
-              outPlayer.pauseVideo();
-              const cueAfter = q[nextIdx + 1] ?? null;
-              if (cueAfter) {
-                outPlayer.cueVideoById({
-                  videoId: cueAfter.youtubeId,
-                  startSeconds: cueAfter.hookStart,
-                });
-              }
-            } catch {
-              // ignore
-            }
-          }, 900);
-        }
-      } catch {
-        // ignore player swap exception
-      }
+      // Glide hardware crossfader smoothly over ~1.4s
+      const startCf = crossfaderRef.current;
+      const targetCf = incomingDeck === "B" ? 100 : 0;
+      const steps = 24;
+      let stepCount = 0;
 
-      setTimeout(() => {
-        isTransitioningRef.current = false;
-      }, 1200);
+      const glide = setInterval(() => {
+        stepCount++;
+        const p = stepCount / steps;
+        const eased = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+        const val = Math.round(startCf + (targetCf - startCf) * eased);
+        setCrossfader(val);
+        crossfaderRef.current = val;
+        applyVolumes(val, volARef.current, volBRef.current);
+
+        if (stepCount >= steps) {
+          clearInterval(glide);
+          pauseDeck(outgoingDeck);
+          const cueAfter = queueRef.current[nextIdx + 1] ?? null;
+          if (cueAfter) {
+            cueDeck(outgoingDeck, cueAfter);
+          }
+          isTransitioningRef.current = false;
+        }
+      }, 55);
     },
-    [finishParty]
+    [applyVolumes, cueDeck, finishParty, pauseDeck, playDeck]
   );
 
   // Initialize YouTube IFrame API & both decks
@@ -266,17 +374,18 @@ export function LiveDjPlayer({
         events: {
           onReady: () => {
             readyARef.current = true;
-            try {
-              deckARef.current?.setVolume(100);
-              deckARef.current?.seekTo(first.hookStart, true);
-              deckARef.current?.playVideo();
-            } catch {
-              setAutoplayNeeded(true);
+            applyVolumes(crossfaderRef.current, volARef.current, volBRef.current);
+            if (!first.localAudioUrl) {
+              try {
+                deckARef.current?.seekTo(first.hookStart, true);
+                deckARef.current?.playVideo();
+              } catch {
+                setAutoplayNeeded(true);
+              }
             }
           },
           onStateChange: (ev) => {
             if (liveDeckRef.current !== "A") return;
-            // 1 = PLAYING, 2 = PAUSED, 0 = ENDED
             if (ev.data === 1) {
               setAutoplayNeeded(false);
               setIsPaused(false);
@@ -285,8 +394,8 @@ export function LiveDjPlayer({
             }
           },
           onError: () => {
-            if (liveDeckRef.current === "A") {
-              setAgentMsg("Track blocked on embed, mixing next...");
+            if (liveDeckRef.current === "A" && !queueRef.current[indexRef.current]?.localAudioUrl) {
+              setAgentMsg("Track unavailable on embed, mixing next...");
               advanceTrack("Auto-skipped");
             }
           },
@@ -308,7 +417,8 @@ export function LiveDjPlayer({
         events: {
           onReady: () => {
             readyBRef.current = true;
-            if (second) cueSongOnDeck("B", second);
+            applyVolumes(crossfaderRef.current, volARef.current, volBRef.current);
+            if (second && !second.localAudioUrl) cueDeck("B", second);
           },
           onStateChange: (ev) => {
             if (liveDeckRef.current !== "B") return;
@@ -320,8 +430,8 @@ export function LiveDjPlayer({
             }
           },
           onError: () => {
-            if (liveDeckRef.current === "B") {
-              setAgentMsg("Track blocked on embed, mixing next...");
+            if (liveDeckRef.current === "B" && !queueRef.current[indexRef.current]?.localAudioUrl) {
+              setAgentMsg("Track unavailable on embed, mixing next...");
               advanceTrack("Auto-skipped");
             }
           },
@@ -357,33 +467,74 @@ export function LiveDjPlayer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Poll playback timer & auto-cut at hookEnd
+  // Poll active playback, loop hook, or auto-cut at hookEnd + animate VU meters
   useEffect(() => {
     const timer = setInterval(() => {
-      if (isPausedRef.current || isTransitioningRef.current) return;
-      const active = getActivePlayer();
+      if (isPausedRef.current) return;
+      setVuTick((t) => (t + 1) % 1000);
+
+      if (isTransitioningRef.current) return;
+      const activeDeck = liveDeckRef.current;
       const song = queueRef.current[indexRef.current];
-      if (!active || !song) return;
+      if (!song) return;
 
-      try {
-        const state = active.getPlayerState?.();
-        const t = active.getCurrentTime?.() ?? 0;
-        const d = active.getDuration?.() ?? 0;
-        if (d > 10) setDurationSec(Math.round(d));
+      let t = 0;
+      let d = song.durationSec;
+      let playing = false;
 
-        if (state === 1) {
-          setCurrentTime(Math.round(t));
-          if (!playFullRef.current && t >= song.hookEnd) {
-            advanceTrack(`Cut at ${formatTime(song.hookEnd)}`);
+      if (song.localAudioUrl) {
+        const audio = activeDeck === "A" ? audioARef.current : audioBRef.current;
+        if (audio && !audio.paused) {
+          playing = true;
+          t = audio.currentTime;
+          if (audio.duration && Number.isFinite(audio.duration)) {
+            d = Math.round(audio.duration);
+          }
+          if (audio.ended) {
+            advanceTrack("Track finished");
+            return;
           }
         }
-      } catch {
-        // ignore polling error
+      } else {
+        const yt = activeDeck === "A" ? deckARef.current : deckBRef.current;
+        try {
+          if (yt?.getPlayerState?.() === 1) {
+            playing = true;
+            t = yt.getCurrentTime?.() ?? 0;
+            const ytDur = yt.getDuration?.() ?? 0;
+            if (ytDur > 10) d = Math.round(ytDur);
+          }
+        } catch {
+          // ignore
+        }
       }
-    }, 350);
+
+      if (playing) {
+        if (activeDeck === "A") {
+          setTimeA(Math.round(t));
+          setDurA(d);
+        } else {
+          setTimeB(Math.round(t));
+          setDurB(d);
+        }
+
+        if (loopHookRef.current && t >= song.hookEnd) {
+          if (song.localAudioUrl) {
+            const audio =
+              activeDeck === "A" ? audioARef.current : audioBRef.current;
+            if (audio) audio.currentTime = song.hookStart;
+          } else {
+            const yt = activeDeck === "A" ? deckARef.current : deckBRef.current;
+            yt?.seekTo(song.hookStart, true);
+          }
+        } else if (!playFullRef.current && t >= song.hookEnd) {
+          advanceTrack(`Cut at ${formatTime(song.hookEnd)}`);
+        }
+      }
+    }, 280);
 
     return () => clearInterval(timer);
-  }, [advanceTrack, getActivePlayer]);
+  }, [advanceTrack]);
 
   // Double-tap exit reset
   useEffect(() => {
@@ -393,21 +544,26 @@ export function LiveDjPlayer({
   }, [exitArmed]);
 
   const togglePause = useCallback(() => {
-    const active = getActivePlayer();
+    const activeDeck = liveDeckRef.current;
+    const song = queueRef.current[indexRef.current];
     setIsPaused((prev) => {
       const next = !prev;
-      try {
-        if (next) {
-          active?.pauseVideo();
+      if (next) {
+        pauseDeck("A");
+        pauseDeck("B");
+      } else if (song) {
+        if (song.localAudioUrl) {
+          const audio =
+            activeDeck === "A" ? audioARef.current : audioBRef.current;
+          void audio?.play();
         } else {
-          active?.playVideo();
+          const yt = activeDeck === "A" ? deckARef.current : deckBRef.current;
+          yt?.playVideo();
         }
-      } catch {
-        // ignore
       }
       return next;
     });
-  }, [getActivePlayer]);
+  }, [pauseDeck]);
 
   // Spacebar pause shortcut
   useEffect(() => {
@@ -424,62 +580,86 @@ export function LiveDjPlayer({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [playNextOpen, togglePause]);
 
-  const handleSeek = (sec: number) => {
-    const active = getActivePlayer();
-    setCurrentTime(sec);
-    try {
-      active?.seekTo(sec, true);
-      if (isPaused) {
-        active?.playVideo();
-        setIsPaused(false);
+  const handleSeekDeck = (deck: "A" | "B", sec: number) => {
+    const song = deck === "A" ? deckASong : deckBSong;
+    if (!song) return;
+    const clamped = Math.max(0, Math.min(song.durationSec - 1, sec));
+    if (deck === "A") setTimeA(clamped);
+    else setTimeB(clamped);
+
+    if (song.localAudioUrl) {
+      const audio = deck === "A" ? audioARef.current : audioBRef.current;
+      if (audio) audio.currentTime = clamped;
+    } else {
+      const yt = deck === "A" ? deckARef.current : deckBRef.current;
+      try {
+        yt?.seekTo(clamped, true);
+        if (deck === liveDeck && isPaused) {
+          yt?.playVideo();
+          setIsPaused(false);
+        }
+      } catch {
+        // ignore
       }
-    } catch {
-      // ignore
     }
   };
 
-  const handleHookChange = (hookStart: number, hookEnd: number) => {
-    if (!currentSong) return;
-    saveTunedHook(currentSong.id, hookStart, hookEnd);
-    onUpdateSongHooks(currentSong.id, hookStart, hookEnd);
+  const handleHookChange = (song: Song, hookStart: number, hookEnd: number) => {
+    saveTunedHook(song.id, hookStart, hookEnd);
+    onUpdateSongHooks(song.id, hookStart, hookEnd);
     setQueue((prev) =>
-      prev.map((s) =>
-        s.id === currentSong.id ? { ...s, hookStart, hookEnd } : s
-      )
+      prev.map((s) => (s.id === song.id ? { ...s, hookStart, hookEnd } : s))
     );
-    setAgentMsg(`Learned new hook ${formatTime(hookStart)}–${formatTime(hookEnd)}`);
+    setAgentMsg(
+      `Tuned hook ${formatTime(hookStart)}–${formatTime(hookEnd)} for ${song.title}`
+    );
   };
 
-  const handleRemoveNext = () => {
-    if (currentIndex + 1 >= queue.length) return;
-    const removed = queue[currentIndex + 1];
-    const nextQueue = queue.filter((_, idx) => idx !== currentIndex + 1);
-    setQueue(nextQueue);
-    const newCue = nextQueue[currentIndex + 1] ?? null;
-    if (newCue) {
-      const cueDeck = liveDeck === "A" ? "B" : "A";
-      cueSongOnDeck(cueDeck, newCue);
+  const handleCrossfaderChange = (val: number) => {
+    setCrossfader(val);
+    crossfaderRef.current = val;
+    applyVolumes(val, volA, volB);
+
+    // If user drags crossfader toward standby deck while playing, start it for live blending
+    if (!isPaused && !standbyStartedRef.current) {
+      if (liveDeck === "A" && val >= 8 && deckBSong) {
+        standbyStartedRef.current = true;
+        playDeck("B", deckBSong, deckBSong.hookStart);
+        setAgentMsg(`Blending Deck A + Deck B (${deckBSong.title})`);
+      } else if (liveDeck === "B" && val <= 92 && deckASong) {
+        standbyStartedRef.current = true;
+        playDeck("A", deckASong, deckASong.hookStart);
+        setAgentMsg(`Blending Deck B + Deck A (${deckASong.title})`);
+      }
     }
-    setAgentMsg(`Removed "${removed.title}" from up next`);
   };
 
-  const handlePlayFull = () => {
-    setPlayFull((prev) => {
-      const next = !prev;
-      setAgentMsg(
-        next
-          ? "Playing full track — skipping hook cut"
-          : currentSong
-            ? `Cutting at ${formatTime(currentSong.hookEnd)}, holding the energy`
-            : "Cutting at hook"
-      );
-      return next;
-    });
+  const handleRemoveQueuedAt = (queueIdx: number) => {
+    if (queueIdx <= currentIndex || queueIdx >= queue.length) return;
+    const removed = queue[queueIdx];
+    const nextQueue = queue.filter((_, idx) => idx !== queueIdx);
+    setQueue(nextQueue);
+    if (queueIdx === currentIndex + 1) {
+      const standbyDeck = liveDeck === "A" ? "B" : "A";
+      const replacement = nextQueue[currentIndex + 1] ?? null;
+      if (replacement) cueDeck(standbyDeck, replacement);
+    }
+    setAgentMsg(`Removed "${removed.title}" from crate`);
+  };
+
+  const handlePromoteToNext = (queueIdx: number) => {
+    if (queueIdx <= currentIndex + 1 || queueIdx >= queue.length) return;
+    const nextQueue = [...queue];
+    const [picked] = nextQueue.splice(queueIdx, 1);
+    nextQueue.splice(currentIndex + 1, 0, picked);
+    setQueue(nextQueue);
+    const standbyDeck = liveDeck === "A" ? "B" : "A";
+    cueDeck(standbyDeck, picked);
+    setAgentMsg(`Cued "${picked.title}" onto Deck ${standbyDeck}`);
   };
 
   const handleInsertNext = (song: Song) => {
     const updated = [...queue];
-    // Avoid immediate duplicate right next if already there
     const existingIdx = updated.findIndex(
       (s, i) => i > currentIndex && s.id === song.id
     );
@@ -488,12 +668,36 @@ export function LiveDjPlayer({
     }
     updated.splice(currentIndex + 1, 0, song);
     setQueue(updated);
-    const cueDeck = liveDeck === "A" ? "B" : "A";
-    cueSongOnDeck(cueDeck, song);
+    const standbyDeck = liveDeck === "A" ? "B" : "A";
+    cueDeck(standbyDeck, song);
     setPlayNextOpen(false);
     setSearchQuery("");
     setRequestedQuery(null);
-    setAgentMsg(`Queued "${song.title}" up next`);
+    setAgentMsg(`Loaded "${song.title}" onto Deck ${standbyDeck}`);
+  };
+
+  const handleLocalFilesSelected = (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const objectUrl = URL.createObjectURL(file);
+    const cleanName = file.name.replace(/\.[^.]+$/, "").slice(0, 56);
+    const localTrack: Song = {
+      id: `local-${Date.now()}`,
+      youtubeId: `local-${Date.now()}`,
+      title: cleanName || "Local DJ Edit",
+      artist: "Local Audio File · Ad-Free",
+      language: "hindi",
+      genres: ["dance"],
+      energy: 9,
+      durationSec: 210,
+      hookStart: 20,
+      hookEnd: 85,
+      localAudioUrl: objectUrl,
+    };
+    handleInsertNext(localTrack);
+    e.target.value = "";
   };
 
   const searchResults = useMemo(() => {
@@ -560,191 +764,483 @@ export function LiveDjPlayer({
     setRequestedQuery(trimmed);
   };
 
-  const liveLabel = liveDeck;
-  const cueLabel = liveDeck === "A" ? "B" : "A";
+  // Compute animated VU meter levels deterministically from vuTick & crossfader
+  const cfRatio = crossfader / 100;
+  const activeWeightA = isPaused
+    ? 0
+    : Math.max(0.08, Math.cos(cfRatio * Math.PI * 0.5)) * (volA / 100);
+  const activeWeightB = isPaused
+    ? 0
+    : Math.max(0.08, Math.sin(cfRatio * Math.PI * 0.5)) * (volB / 100);
+
+  const vuLevelA = isPaused
+    ? 0
+    : Math.round(
+        VU_SEGMENTS *
+          activeWeightA *
+          (0.58 + 0.38 * Math.abs(Math.sin(vuTick * 0.85)))
+      );
+  const vuLevelB = isPaused
+    ? 0
+    : Math.round(
+        VU_SEGMENTS *
+          activeWeightB *
+          (0.58 + 0.38 * Math.abs(Math.cos(vuTick * 0.95)))
+      );
+
+  const renderDeckPanel = (side: "A" | "B") => {
+    const song = side === "A" ? deckASong : deckBSong;
+    const isLive = liveDeck === side;
+    const curTime = side === "A" ? timeA : timeB;
+    const curDur = side === "A" ? durA : durB;
+    const accent = side === "A" ? "var(--color-lime)" : "var(--deck-b)";
+
+    if (!song) {
+      return (
+        <div className="flex flex-col items-center justify-center rounded-3xl border-2 border-white/10 bg-[#0c1018]/90 p-6 text-center">
+          <p className="font-display text-xl uppercase tracking-wider text-white/40">
+            DECK {side} · STANDBY
+          </p>
+          <p className="mt-2 text-sm text-white/45">
+            No more tracks queued. Use + PLAY NEXT to add a song.
+          </p>
+        </div>
+      );
+    }
+
+    const progressRatio = curDur > 0 ? curTime / curDur : 0;
+
+    return (
+      <div
+        className={`relative flex flex-col justify-between rounded-3xl border-2 p-4 transition-all duration-300 sm:p-5 ${
+          isLive
+            ? "bg-[#0d121c]/95 shadow-[0_0_40px_var(--naux-glow)]"
+            : "border-white/15 bg-[#0a0d14]/85 opacity-85"
+        }`}
+        style={{
+          borderColor: isLive ? accent : undefined,
+        }}
+      >
+        {/* Deck Top Strip */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span
+              className="rounded-full px-2.5 py-0.5 font-sans text-xs font-bold uppercase tracking-widest"
+              style={{
+                backgroundColor: isLive ? accent : "rgba(255,255,255,0.08)",
+                color: isLive ? "#06080d" : "rgba(255,255,255,0.7)",
+              }}
+            >
+              DECK {side} {isLive ? "● ON AIR" : "○ CUED"}
+            </span>
+            <span className="rounded-full border border-white/15 px-2 py-0.5 font-mono text-[11px] text-white/60">
+              NRG {song.energy}/10
+            </span>
+          </div>
+
+          <span className="font-mono text-xs font-semibold tabular-nums text-white/65">
+            {formatTime(curTime)} / {formatTime(curDur)}
+          </span>
+        </div>
+
+        {/* Jog Wheel + Proportional Song Title */}
+        <div className="mt-4 flex items-center gap-4">
+          <JogWheel
+            youtubeId={song.youtubeId}
+            title={song.title}
+            isLive={isLive}
+            isPlaying={!isPaused}
+            progressRatio={progressRatio}
+            deckSide={side}
+            onClick={() => {
+              if (isLive) togglePause();
+              else advanceTrack(`Switched to Deck ${side}`);
+            }}
+          />
+
+          <div className="min-w-0 flex-1">
+            <h2
+              title={song.title}
+              className="line-clamp-2 font-display text-[clamp(22px,2.4vw,36px)] uppercase leading-[0.95] tracking-wide text-white"
+            >
+              {song.title}
+            </h2>
+            <p className="mt-1.5 truncate text-sm font-medium text-white/60 sm:text-base">
+              {song.artist}
+            </p>
+            <p
+              className="mt-1.5 font-mono text-xs tabular-nums"
+              style={{ color: accent }}
+            >
+              HOOK {formatTime(song.hookStart)} – {formatTime(song.hookEnd)}
+            </p>
+          </div>
+        </div>
+
+        {/* Deck Waveform */}
+        <div className="mt-3">
+          <WaveformBar
+            songId={song.id}
+            durationSec={curDur}
+            hookStart={song.hookStart}
+            hookEnd={song.hookEnd}
+            currentTime={curTime}
+            onChangeHook={(hStart, hEnd) => handleHookChange(song, hStart, hEnd)}
+            onSeek={(sec) => handleSeekDeck(side, sec)}
+            compact
+            readOnly={!isLive}
+            showHint={isLive}
+            accentColor={accent}
+          />
+        </div>
+
+        {/* Performance Pads / Cue Controls */}
+        {isLive ? (
+          <div className="mt-2 grid grid-cols-4 gap-2">
+            <button
+              type="button"
+              onClick={() => handleSeekDeck(side, song.hookStart)}
+              className="rounded-xl border border-white/20 bg-white/5 py-2 font-display text-sm tracking-wide text-white transition hover:border-lime hover:text-lime sm:text-base"
+            >
+              HOOK IN
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSeekDeck(side, curTime - 10)}
+              className="rounded-xl border border-white/20 bg-white/5 py-2 font-display text-sm tracking-wide text-white transition hover:border-lime hover:text-lime sm:text-base"
+            >
+              -10S
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSeekDeck(side, curTime + 10)}
+              className="rounded-xl border border-white/20 bg-white/5 py-2 font-display text-sm tracking-wide text-white transition hover:border-lime hover:text-lime sm:text-base"
+            >
+              +10S
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setLoopHook((v) => {
+                  const next = !v;
+                  setAgentMsg(
+                    next
+                      ? `Looping hook ${formatTime(song.hookStart)}–${formatTime(song.hookEnd)}`
+                      : `Loop off · Cutting at ${formatTime(song.hookEnd)}`
+                  );
+                  return next;
+                });
+              }}
+              className={`rounded-xl border py-2 font-display text-sm tracking-wide transition sm:text-base ${
+                loopHook
+                  ? "border-lime bg-lime text-ink"
+                  : "border-white/20 bg-white/5 text-white hover:border-lime hover:text-lime"
+              }`}
+            >
+              {loopHook ? "LOOP ✓" : "LOOP"}
+            </button>
+          </div>
+        ) : (
+          <div className="mt-2 grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => handleRemoveQueuedAt(currentIndex + 1)}
+              className="rounded-xl border border-white/20 bg-white/5 py-2 font-display text-sm tracking-wide text-white/75 transition hover:border-lime hover:text-lime sm:text-base"
+            >
+              ✕ SKIP CUE
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPlayNextOpen(true);
+                void loadAllCatalogs().then(setAllCatalog);
+              }}
+              className="rounded-xl border border-white/20 bg-white/5 py-2 font-display text-sm tracking-wide text-white transition hover:border-lime hover:text-lime sm:text-base"
+            >
+              ＋ SWAP TRACK
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
-    <div className="naux-root relative min-h-dvh overflow-hidden bg-ink font-sans text-white">
-      {/* Hidden Dual YouTube Players */}
+    <div className="naux-root relative min-h-dvh overflow-x-hidden bg-ink font-sans text-white">
+      {/* Offscreen Dual YouTube + Local Audio Elements */}
       <div className="naux-players" data-live={liveDeck}>
         <div id="naux-deck-A" />
         <div id="naux-deck-B" />
       </div>
+      <audio ref={audioARef} preload="auto" />
+      <audio ref={audioBRef} preload="auto" />
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="audio/*"
+        className="hidden"
+        onChange={handleLocalFilesSelected}
+      />
 
-      {/* Transition Sweep */}
-      {sweepKey > 0 && (
-        <div
-          key={sweepKey}
-          aria-hidden="true"
-          className="sweep pointer-events-none fixed inset-y-0 left-0 z-10 w-[28vw]"
-          style={{
-            background:
-              "linear-gradient(90deg, transparent, var(--naux-glow-mid), transparent)",
-          }}
-        />
-      )}
+      {/* Ambient Stage Glow */}
+      <div
+        aria-hidden="true"
+        className="pulse-glow pointer-events-none fixed left-1/2 top-1/3 -z-10 h-[55vh] w-[75vw] -translate-x-1/2 -translate-y-1/2 rounded-full blur-3xl"
+        style={{
+          background:
+            "radial-gradient(circle, var(--naux-glow) 0%, transparent 70%)",
+        }}
+      />
 
       <main
         data-paused={isPaused ? "true" : undefined}
-        className="relative flex h-dvh flex-col overflow-clip px-[4vw] pb-[3vh] pt-[3vh]"
+        className="relative mx-auto flex min-h-dvh max-w-7xl flex-col justify-between gap-4 px-4 py-4 sm:px-6 sm:py-5 lg:px-8"
       >
-        {/* Top Bar */}
-        <header className="relative z-20 flex items-center justify-between gap-4 font-display text-2xl tracking-wide md:text-3xl">
-          <button
-            type="button"
-            onClick={() => {
-              if (exitArmed) finishParty();
-              else setExitArmed(true);
-            }}
-            className="text-lime transition hover:opacity-85"
-          >
-            {BRAND.name}
-          </button>
+        {/* Top Hardware Header */}
+        <header className="relative z-20 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                if (exitArmed) finishParty();
+                else setExitArmed(true);
+              }}
+              className="font-display text-2xl tracking-wide text-lime transition hover:opacity-85 sm:text-3xl"
+            >
+              {BRAND.name}
+            </button>
+            <span className="hidden rounded-full border border-lime/40 bg-lime/10 px-2.5 py-0.5 font-mono text-[11px] font-bold uppercase tracking-widest text-lime sm:inline-block">
+              PRO CONSOLE
+            </span>
+          </div>
 
-          {/* Summary Pill */}
-          <div className="hidden items-center gap-3 rounded-full border-2 border-white/15 bg-white/5 px-5 py-1.5 font-sans text-sm font-semibold tracking-wider text-white/75 md:flex">
+          <div className="hidden items-center gap-3 rounded-full border border-white/15 bg-white/5 px-4 py-1 text-xs font-semibold tracking-wider text-white/75 md:flex">
             <span className="uppercase">{summaryLabel}</span>
             <button
               type="button"
               onClick={onChangeAnswers}
-              className="font-display text-lg tracking-wide text-lime transition hover:underline"
+              className="font-display text-base tracking-wide text-lime transition hover:underline"
             >
               CHANGE
             </button>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
             <button
               type="button"
               onClick={togglePause}
               title="Pause / Resume (Space)"
-              className="flex items-center gap-2.5 rounded-full border-2 border-white/25 px-4 py-2 font-sans text-sm font-semibold tabular-nums text-white/85 transition hover:border-lime hover:text-lime md:text-base"
+              className="flex items-center gap-2 rounded-full border border-white/25 bg-white/5 px-3.5 py-1.5 font-mono text-xs font-semibold tabular-nums text-white/85 transition hover:border-lime hover:text-lime sm:text-sm"
             >
               <PauseBarsSvg className="h-3 w-3" />
               <span>
-                {formatTime(currentTime)} / {formatTime(durationSec)}
+                {liveDeck === "A"
+                  ? `${formatTime(timeA)} / ${formatTime(durA)}`
+                  : `${formatTime(timeB)} / ${formatTime(durB)}`}
               </span>
             </button>
 
             <button
               type="button"
               onClick={() => {
-                if (exitArmed) {
-                  finishParty();
-                } else {
-                  setExitArmed(true);
-                }
+                if (exitArmed) finishParty();
+                else setExitArmed(true);
               }}
               aria-label="Exit to home"
-              className={`flex h-12 min-w-12 items-center justify-center rounded-full border-2 px-4 font-display text-xl tracking-wide transition md:h-14 md:min-w-14 ${
+              className={`flex h-10 min-w-10 items-center justify-center rounded-full border px-3 font-display text-base tracking-wide transition sm:h-11 sm:min-w-11 ${
                 exitArmed
                   ? "border-lime bg-lime text-ink"
-                  : "border-white/30 text-white/75 hover:border-lime hover:text-lime"
+                  : "border-white/25 text-white/75 hover:border-lime hover:text-lime"
               }`}
             >
-              {exitArmed ? "END PARTY? TAP AGAIN" : <CloseSvg className="h-5 w-5" />}
+              {exitArmed ? "END PARTY? TAP AGAIN" : <CloseSvg className="h-4 w-4" />}
             </button>
           </div>
         </header>
 
-        {/* Stage */}
-        <section
-          onClick={togglePause}
-          className="relative flex min-h-0 flex-1 cursor-pointer items-start overflow-hidden pt-4 [container-type:size] md:items-center md:pt-0"
-        >
-          {/* Ambient Pulse Glow */}
-          <div
-            aria-hidden="true"
-            className="pulse-glow pointer-events-none absolute -left-[10%] top-[10%] h-[70%] w-[65%] rounded-full blur-3xl"
-            style={{
-              background:
-                "radial-gradient(circle, var(--naux-glow-soft) 0%, var(--naux-glow) 45%, transparent 72%)",
-            }}
-          />
+        {/* Main 3-Column Pro DJ Console */}
+        <section className="relative grid flex-1 grid-cols-1 items-stretch gap-4 lg:grid-cols-[1fr_250px_1fr]">
+          {/* LEFT: DECK A */}
+          {renderDeckPanel("A")}
 
-          {/* Deck Live */}
-          {currentSong && (
-            <div
-              data-slot="live"
-              className="deck relative z-10 w-full md:w-[58%]"
-            >
-              <div className="flex items-center gap-2.5 font-sans text-xs font-bold uppercase tracking-[0.2em] text-lime md:text-sm">
-                <span>DECK {liveLabel}</span>
-                <span className="inline-block h-2.5 w-2.5 animate-pulse rounded-full bg-lime" />
-                <span>LIVE</span>
-              </div>
-
-              <h1
-                key={currentSong.id}
-                className="title-land mt-3 break-words font-display text-[clamp(52px,min(9.5vw,16vh),210px)] uppercase leading-[0.86] text-white"
-              >
-                {currentSong.title}
-              </h1>
-
-              <p className="mt-3 text-[clamp(20px,min(2.6vw,4.4vh),48px)] font-semibold leading-tight text-white/65">
-                {currentSong.artist}
+          {/* CENTER: DJ MIXER */}
+          <div className="flex flex-col justify-between gap-4 rounded-3xl border-2 border-white/15 bg-[#0b0f17]/95 p-4">
+            <div className="text-center">
+              <p className="font-mono text-[10px] font-bold uppercase tracking-[0.25em] text-white/45">
+                DUAL-CHANNEL MIXER
               </p>
+            </div>
 
-              <div
-                className="mt-6 md:mt-8"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <WaveformBar
-                  songId={currentSong.id}
-                  durationSec={durationSec}
-                  hookStart={currentSong.hookStart}
-                  hookEnd={currentSong.hookEnd}
-                  currentTime={currentTime}
-                  onChangeHook={handleHookChange}
-                  onSeek={handleSeek}
-                  showHint
+            {/* Stereo VU Meters */}
+            <div className="flex items-center justify-center gap-6 py-1">
+              {[
+                { label: "CH A", level: vuLevelA, color: "var(--color-lime)" },
+                { label: "CH B", level: vuLevelB, color: "var(--deck-b)" },
+              ].map((ch) => (
+                <div key={ch.label} className="flex flex-col items-center gap-1.5">
+                  <div className="flex flex-col-reverse gap-1">
+                    {Array.from({ length: VU_SEGMENTS }, (_, sIdx) => {
+                      const lit = sIdx < ch.level;
+                      const isPeak = sIdx >= 10;
+                      return (
+                        <span
+                          key={sIdx}
+                          className="block h-1.5 w-6 rounded-sm transition-opacity duration-100"
+                          style={{
+                            backgroundColor: !lit
+                              ? "rgba(255,255,255,0.09)"
+                              : isPeak
+                                ? "#ff4d6d"
+                                : ch.color,
+                            opacity: lit ? 1 : 0.6,
+                          }}
+                        />
+                      );
+                    })}
+                  </div>
+                  <span className="font-mono text-[10px] font-bold text-white/55">
+                    {ch.label}
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            {/* Channel Gains */}
+            <div className="grid grid-cols-2 gap-3 rounded-2xl border border-white/10 bg-black/30 p-3">
+              <div>
+                <div className="flex justify-between font-mono text-[10px] text-white/60">
+                  <span>GAIN A</span>
+                  <span>{volA}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={volA}
+                  aria-label="Deck A Volume"
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    setVolA(v);
+                    applyVolumes(crossfader, v, volB);
+                  }}
+                  className="mt-1.5 h-1.5 w-full cursor-pointer accent-[#00e5ff]"
+                />
+              </div>
+              <div>
+                <div className="flex justify-between font-mono text-[10px] text-white/60">
+                  <span>GAIN B</span>
+                  <span>{volB}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={volB}
+                  aria-label="Deck B Volume"
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    setVolB(v);
+                    applyVolumes(crossfader, volA, v);
+                  }}
+                  className="mt-1.5 h-1.5 w-full cursor-pointer accent-[#ff9f1c]"
                 />
               </div>
             </div>
-          )}
 
-          {/* Deck Cue */}
-          <div
-            data-slot="cue"
-            className="deck pointer-events-none absolute left-0 top-0 w-full md:top-auto md:w-[58%]"
-          >
-            <div className="flex items-center gap-2 font-sans text-xs font-bold uppercase tracking-[0.2em] text-white/60 md:text-sm">
-              <span>DECK {cueLabel}</span>
-              <span>○ CUEING</span>
+            {/* Hardware Crossfader */}
+            <div className="rounded-2xl border border-white/10 bg-black/35 p-3">
+              <div className="mb-2 flex items-center justify-between font-mono text-[10px] font-bold tracking-wider">
+                <span className="text-lime">DECK A</span>
+                <span className="text-white/45">CROSSFADER</span>
+                <span className="text-[#ff9f1c]">DECK B</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={crossfader}
+                aria-label="Crossfader between Deck A and Deck B"
+                onChange={(e) => handleCrossfaderChange(Number(e.target.value))}
+                className="dj-crossfader w-full cursor-ew-resize"
+              />
             </div>
-            <p className="mt-3 break-words font-display text-[clamp(56px,8vw,160px)] uppercase leading-[0.86] text-white">
-              {nextSong ? nextSong.title : "END OF SET"}
-            </p>
-            <p className="mt-2 text-[clamp(20px,2.2vw,38px)] font-semibold text-white/55">
-              {nextSong
-                ? `${nextSong.artist} · Hook ${formatTime(nextSong.hookStart)}`
-                : "Last song playing"}
-            </p>
+
+            {/* Mixer Transport Actions */}
+            <div className="flex flex-col gap-2">
+              <button
+                type="button"
+                disabled={!nextSong}
+                onClick={() => advanceTrack("Auto-mixed")}
+                className="w-full rounded-2xl bg-lime py-3 font-display text-2xl tracking-wide text-ink transition hover:opacity-95 disabled:opacity-40"
+              >
+                AUTO MIX →
+              </button>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={togglePause}
+                  className="rounded-xl border border-white/25 py-2 font-display text-lg tracking-wide text-white transition hover:border-lime hover:text-lime"
+                >
+                  {isPaused ? "▶ RESUME" : "❚❚ PAUSE"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPlayFull((prev) => {
+                      const next = !prev;
+                      setAgentMsg(
+                        next
+                          ? "Playing full track — auto-cut paused"
+                          : liveSong
+                            ? `Cutting at ${formatTime(liveSong.hookEnd)}, holding the energy`
+                            : "Cutting at hook"
+                      );
+                      return next;
+                    });
+                  }}
+                  className={`rounded-xl border py-2 font-display text-lg tracking-wide transition ${
+                    playFull
+                      ? "border-lime bg-lime text-ink"
+                      : "border-white/25 text-white hover:border-lime hover:text-lime"
+                  }`}
+                >
+                  {playFull ? "FULL ✓" : "PLAY FULL"}
+                </button>
+              </div>
+            </div>
           </div>
 
-          {/* Paused Overlay Stamp */}
+          {/* RIGHT: DECK B */}
+          {renderDeckPanel("B")}
+
+          {/* Paused Stamp Overlay */}
           {isPaused && (
-            <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center text-center">
-              <div className="paused-stamp font-display text-[clamp(80px,16vw,220px)] uppercase leading-none tracking-tight">
+            <div
+              onClick={togglePause}
+              className="absolute inset-0 z-20 flex cursor-pointer flex-col items-center justify-center rounded-3xl bg-ink/70 backdrop-blur-[2px] text-center"
+            >
+              <div className="paused-stamp font-display text-[clamp(64px,12vw,160px)] uppercase leading-none tracking-tight">
                 PAUSED
               </div>
-              <p className="mt-4 font-sans text-sm font-bold uppercase tracking-[0.22em] text-lime md:text-lg">
-                AT {formatTime(currentTime)} · SPACE OR TAP TO RESUME
+              <p className="mt-3 font-sans text-xs font-bold uppercase tracking-[0.22em] text-lime sm:text-base">
+                AT{" "}
+                {formatTime(liveDeck === "A" ? timeA : timeB)} · SPACE OR TAP
+                TO RESUME
               </p>
             </div>
           )}
 
           {/* Browser Autoplay Fallback */}
           {autoplayNeeded && !isPaused && (
-            <div className="absolute inset-0 z-30 flex items-center justify-center bg-ink/70 backdrop-blur-sm">
+            <div className="absolute inset-0 z-30 flex items-center justify-center rounded-3xl bg-ink/75 backdrop-blur-sm">
               <button
                 type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  getActivePlayer()?.playVideo();
+                onClick={() => {
+                  if (liveSong) playDeck(liveDeck, liveSong, liveSong.hookStart);
                   setAutoplayNeeded(false);
                 }}
-                className="rounded-3xl bg-lime px-10 py-6 font-display text-4xl text-ink shadow-[0_0_40px_var(--naux-glow-mid)]"
+                className="rounded-3xl bg-lime px-8 py-5 font-display text-3xl text-ink shadow-[0_0_40px_var(--naux-glow-mid)]"
               >
                 ▶ TAP TO START AUDIO
               </button>
@@ -752,74 +1248,86 @@ export function LiveDjPlayer({
           )}
         </section>
 
-        {/* Agent Bar + Bottom Controls */}
-        <footer className="relative z-20 mt-4 flex flex-col gap-4 border-t-2 border-white/10 pt-4">
+        {/* Bottom Up-Next Crate & Agent Strip */}
+        <footer className="relative z-20 flex flex-col gap-3 rounded-2xl border border-white/15 bg-[#0b0f17]/90 px-4 py-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex min-w-0 flex-1 items-center gap-3">
-              <span className="shrink-0 rounded-full border border-lime/50 bg-lime/10 px-3 py-0.5 font-display text-lg tracking-wide text-lime">
-                AGENT
+            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+              <span className="shrink-0 rounded-full border border-lime/50 bg-lime/10 px-2.5 py-0.5 font-display text-base tracking-wide text-lime">
+                AI DJ
               </span>
               <p
                 key={agentMsg}
-                className="ticker-in truncate text-sm font-semibold uppercase tracking-wider text-white/70 md:text-base"
+                className="ticker-in truncate font-mono text-xs font-semibold uppercase tracking-wider text-white/75 sm:text-sm"
               >
                 {isPaused
-                  ? `PAUSED AT ${formatTime(currentTime)}. RESUME PICKS UP EXACTLY HERE`
+                  ? `PAUSED AT ${formatTime(liveDeck === "A" ? timeA : timeB)}. RESUME PICKS UP HERE`
                   : agentMsg}
               </p>
             </div>
 
             <div className="flex items-center gap-2">
-              {nextSong && (
-                <button
-                  type="button"
-                  onClick={handleRemoveNext}
-                  className="rounded-full border-2 border-white/20 px-4 py-1.5 font-display text-lg tracking-wide text-white/75 transition hover:border-lime hover:text-lime"
-                >
-                  ✕ REMOVE NEXT
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="rounded-full border border-white/25 px-3.5 py-1 font-display text-base tracking-wide text-white/80 transition hover:border-lime hover:text-lime"
+              >
+                ＋ LOCAL MP3
+              </button>
               <button
                 type="button"
                 onClick={() => {
                   setPlayNextOpen(true);
-                  loadAllCatalogs().then(setAllCatalog);
+                  void loadAllCatalogs().then(setAllCatalog);
                 }}
-                className="rounded-full border-2 border-lime/70 bg-lime/10 px-4 py-1.5 font-display text-lg tracking-wide text-lime transition hover:bg-lime/20"
+                className="rounded-full border border-lime/70 bg-lime/10 px-4 py-1 font-display text-base tracking-wide text-lime transition hover:bg-lime/20"
               >
                 ＋ PLAY NEXT
               </button>
             </div>
           </div>
 
-          {isPaused ? (
-            <button
-              type="button"
-              onClick={togglePause}
-              className="h-16 w-full rounded-3xl bg-lime font-display text-3xl tracking-wide text-ink transition hover:opacity-95 md:h-20 md:text-4xl"
-            >
-              ▶ RESUME
-            </button>
-          ) : (
-            <div className="flex gap-3">
-              <button
-                type="button"
-                onClick={() => advanceTrack("Skipped")}
-                className="h-16 flex-1 rounded-3xl border-2 border-white/25 font-display text-3xl tracking-wide text-white transition hover:border-lime hover:text-lime md:h-20 md:text-4xl"
-              >
-                SKIP →
-              </button>
-              <button
-                type="button"
-                onClick={handlePlayFull}
-                className={`h-16 flex-1 rounded-3xl border-2 font-display text-3xl tracking-wide transition md:h-20 md:text-4xl ${
-                  playFull
-                    ? "border-lime bg-lime text-ink"
-                    : "border-white/25 text-white hover:border-lime hover:text-lime"
-                }`}
-              >
-                {playFull ? "PLAYING FULL ✓" : "PLAY FULL"}
-              </button>
+          {/* Up-Next Crate Strip */}
+          {upcomingCrate.length > 0 && (
+            <div className="naux-scroll flex items-center gap-2 overflow-x-auto pb-0.5">
+              <span className="shrink-0 font-mono text-[10px] font-bold uppercase tracking-widest text-white/40">
+                UP NEXT:
+              </span>
+              {upcomingCrate.map((track, offset) => {
+                const qIdx = currentIndex + 1 + offset;
+                const isCuedNext = offset === 0;
+                return (
+                  <div
+                    key={`${track.id}-${qIdx}`}
+                    className={`flex shrink-0 items-center gap-2 rounded-full border px-3 py-1 text-xs ${
+                      isCuedNext
+                        ? "border-[#ff9f1c]/70 bg-[#ff9f1c]/10 text-white"
+                        : "border-white/15 bg-white/5 text-white/70"
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handlePromoteToNext(qIdx)}
+                      title={
+                        isCuedNext
+                          ? "Currently cued on standby deck"
+                          : "Load onto standby deck next"
+                      }
+                      className="max-w-[170px] truncate text-left font-medium hover:text-lime"
+                    >
+                      {isCuedNext ? "CUED: " : `${offset + 1}. `}
+                      {track.title}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveQueuedAt(qIdx)}
+                      aria-label={`Remove ${track.title}`}
+                      className="text-white/45 hover:text-white"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                );
+              })}
             </div>
           )}
         </footer>
@@ -828,7 +1336,7 @@ export function LiveDjPlayer({
       {/* PLAY NEXT Modal */}
       {playNextOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-ink/70 backdrop-blur-sm md:items-center md:p-6"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-ink/75 backdrop-blur-sm md:items-center md:p-6"
           onClick={() => setPlayNextOpen(false)}
         >
           <div
@@ -840,14 +1348,23 @@ export function LiveDjPlayer({
                 <p className="font-display text-3xl uppercase tracking-wide md:text-4xl">
                   Play next
                 </p>
-                <button
-                  type="button"
-                  aria-label="Close"
-                  onClick={() => setPlayNextOpen(false)}
-                  className="flex h-11 w-11 items-center justify-center rounded-full border-2 border-white/25 text-xl text-white/70 transition hover:border-lime hover:text-lime"
-                >
-                  ✕
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="rounded-full border border-lime/60 bg-lime/10 px-3.5 py-1.5 font-display text-base text-lime transition hover:bg-lime/20"
+                  >
+                    ＋ LOCAL MP3 (AD-FREE)
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Close"
+                    onClick={() => setPlayNextOpen(false)}
+                    className="flex h-11 w-11 items-center justify-center rounded-full border-2 border-white/25 text-xl text-white/70 transition hover:border-lime hover:text-lime"
+                  >
+                    ✕
+                  </button>
+                </div>
               </div>
 
               <input
@@ -856,7 +1373,7 @@ export function LiveDjPlayer({
                   setSearchQuery(e.target.value);
                   setRequestedQuery(null);
                 }}
-                placeholder="Search a song or artist (or paste a YouTube link)"
+                placeholder="Search any of 7,753+ songs, artists, or paste a YouTube link"
                 aria-label="Search songs"
                 autoFocus
                 className="mt-4 w-full rounded-2xl border-2 border-white/20 bg-transparent px-5 py-3 text-lg text-white placeholder:text-white/35 focus:border-lime focus:outline-none"
@@ -882,15 +1399,15 @@ export function LiveDjPlayer({
                             onClick={() => handleInsertNext(song)}
                             className="flex w-full items-center justify-between rounded-2xl px-3 py-3 text-left transition hover:bg-white/5"
                           >
-                            <div>
-                              <p className="font-display text-2xl uppercase tracking-wide text-white">
+                            <div className="min-w-0 pr-4">
+                              <p className="truncate font-display text-2xl uppercase tracking-wide text-white">
                                 {song.title}
                               </p>
-                              <p className="text-sm text-white/55">
+                              <p className="truncate text-sm text-white/55">
                                 {song.artist}
                               </p>
                             </div>
-                            <span className="rounded-full border border-white/20 px-3 py-1 text-xs font-semibold uppercase tracking-wider text-white/60">
+                            <span className="shrink-0 rounded-full border border-white/20 px-3 py-1 text-xs font-semibold uppercase tracking-wider text-white/60">
                               play it again
                             </span>
                           </button>
@@ -908,13 +1425,15 @@ export function LiveDjPlayer({
                         onClick={() => handleInsertNext(song)}
                         className="flex w-full items-center justify-between rounded-2xl px-3 py-3 text-left transition hover:bg-white/5"
                       >
-                        <div>
-                          <p className="font-display text-2xl uppercase tracking-wide text-white">
+                        <div className="min-w-0 pr-4">
+                          <p className="truncate font-display text-2xl uppercase tracking-wide text-white">
                             {song.title}
                           </p>
-                          <p className="text-sm text-white/55">{song.artist}</p>
+                          <p className="truncate text-sm text-white/55">
+                            {song.artist}
+                          </p>
                         </div>
-                        <span className="font-display text-xl text-lime">
+                        <span className="shrink-0 font-display text-xl text-lime">
                           ＋ PLAY NEXT
                         </span>
                       </button>
@@ -928,7 +1447,7 @@ export function LiveDjPlayer({
               ) : (
                 <div className="px-3 py-6">
                   <p className="text-white/55">
-                    We don&apos;t have that one in the starter library yet.
+                    We don&apos;t have that one in the library yet.
                   </p>
                   <button
                     type="button"

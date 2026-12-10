@@ -13,6 +13,8 @@ interface WaveformBarProps {
   onSeek?: (seconds: number) => void;
   showHint?: boolean;
   compact?: boolean;
+  readOnly?: boolean;
+  accentColor?: string;
 }
 
 export function WaveformBar({
@@ -25,6 +27,8 @@ export function WaveformBar({
   onSeek,
   showHint = false,
   compact = false,
+  readOnly = false,
+  accentColor = "var(--color-lime)",
 }: WaveformBarProps) {
   const trackRef = useRef<HTMLDivElement>(null);
   const [dragging, setDragging] = useState<"in" | "out" | null>(null);
@@ -66,7 +70,7 @@ export function WaveformBar({
   };
 
   return (
-    <div className="w-full select-none">
+    <div className="w-full select-none pt-5 pb-5">
       <div
         ref={trackRef}
         onClick={handleTrackClick}
@@ -76,9 +80,9 @@ export function WaveformBar({
         onPointerLeave={() => {
           if (dragging) setDragging(null);
         }}
-        className={`relative flex w-full cursor-pointer items-center gap-[3px] md:gap-[4px] ${
-          compact ? "h-20" : "h-[clamp(56px,11vh,150px)]"
-        }`}
+        className={`relative flex w-full items-center gap-[2px] md:gap-[3px] ${
+          readOnly ? "cursor-default" : "cursor-pointer"
+        } ${compact ? "h-14" : "h-[clamp(56px,11vh,130px)]"}`}
       >
         {/* Bars */}
         {bars.map((heightRatio, idx) => {
@@ -94,12 +98,16 @@ export function WaveformBar({
               <span
                 className={`block w-full rounded-full transition-colors duration-150 ${
                   played && insideHook
-                    ? "bg-lime"
+                    ? ""
                     : insideHook
                       ? "bg-white/70"
                       : "bg-white/12"
                 }`}
-                style={{ height: `${Math.round(heightRatio * 100)}%` }}
+                style={{
+                  height: `${Math.round(heightRatio * 100)}%`,
+                  backgroundColor:
+                    played && insideHook ? accentColor : undefined,
+                }}
               />
             </div>
           );
@@ -109,7 +117,7 @@ export function WaveformBar({
         {currentTime > 0 && (
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-y-0 w-[2px] bg-white/80"
+            className="pointer-events-none absolute inset-y-0 w-[2px] bg-white/90"
             style={{ left: `${playPct}%` }}
           />
         )}
@@ -117,21 +125,32 @@ export function WaveformBar({
         {/* IN Cut Handle */}
         <button
           type="button"
+          disabled={readOnly}
           aria-label={`Hook start ${formatTime(hookStart)}`}
           onClick={(e) => e.stopPropagation()}
           onPointerDown={(e) => {
+            if (readOnly) return;
             e.stopPropagation();
             (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
             setDragging("in");
             setHasInteracted(true);
           }}
-          className={`group absolute inset-y-0 z-10 flex w-6 -translate-x-1/2 cursor-ew-resize items-center justify-center touch-none ${
-            showHint && !hasInteracted ? "drag-hint-ring rounded-full" : ""
-          }`}
+          className={`group absolute inset-y-0 z-10 flex w-6 -translate-x-1/2 items-center justify-center touch-none ${
+            readOnly ? "cursor-default" : "cursor-ew-resize"
+          } ${showHint && !hasInteracted && !readOnly ? "drag-hint-ring rounded-full" : ""}`}
           style={{ left: `${startPct}%` }}
         >
-          <span className="h-full w-[3px] rounded-full bg-lime shadow-[0_0_14px_var(--naux-glow-mid)]" />
-          <span className="absolute -top-6 rounded bg-ink/90 px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-lime">
+          <span
+            className="h-full w-[3px] rounded-full"
+            style={{
+              backgroundColor: accentColor,
+              boxShadow: `0 0 12px ${accentColor}`,
+            }}
+          />
+          <span
+            className="absolute -top-5 whitespace-nowrap rounded bg-ink/90 px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums"
+            style={{ color: accentColor }}
+          >
             IN {formatTime(hookStart)}
           </span>
         </button>
@@ -139,32 +158,47 @@ export function WaveformBar({
         {/* OUT Cut Handle */}
         <button
           type="button"
+          disabled={readOnly}
           aria-label={`Hook end ${formatTime(hookEnd)}`}
           onClick={(e) => e.stopPropagation()}
           onPointerDown={(e) => {
+            if (readOnly) return;
             e.stopPropagation();
             (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
             setDragging("out");
             setHasInteracted(true);
           }}
-          className="group absolute inset-y-0 z-10 flex w-6 -translate-x-1/2 cursor-ew-resize items-center justify-center touch-none"
+          className={`group absolute inset-y-0 z-10 flex w-6 -translate-x-1/2 items-center justify-center touch-none ${
+            readOnly ? "cursor-default" : "cursor-ew-resize"
+          }`}
           style={{ left: `${endPct}%` }}
         >
-          <span className="h-full w-[3px] rounded-full bg-lime shadow-[0_0_14px_var(--naux-glow-mid)]" />
-          <span className="absolute -bottom-6 rounded bg-ink/90 px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-lime">
+          <span
+            className="h-full w-[3px] rounded-full"
+            style={{
+              backgroundColor: accentColor,
+              boxShadow: `0 0 12px ${accentColor}`,
+            }}
+          />
+          <span
+            className="absolute -bottom-5 whitespace-nowrap rounded bg-ink/90 px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums"
+            style={{ color: accentColor }}
+          >
             OUT {formatTime(hookEnd)}
           </span>
         </button>
       </div>
 
       {showHint && (
-        <div className="drag-hint-bubble mt-7 flex items-center gap-2 text-sm text-white/55 md:text-base">
-          <span className="drag-hint-arrows inline-block font-mono text-lime">
+        <div className="drag-hint-bubble mt-6 flex items-center gap-2 text-xs text-white/55 md:text-sm">
+          <span
+            className="drag-hint-arrows inline-block font-mono"
+            style={{ color: accentColor }}
+          >
             ← →
           </span>
           <span>
-            Don&apos;t like where it started? Drag to your favourite part.
-            I&apos;ll learn.
+            Drag IN / OUT handles to tune the drop — saved automatically.
           </span>
         </div>
       )}

@@ -47,6 +47,7 @@ export interface Song {
   durationSec: number;
   hookStart: number; // seconds
   hookEnd: number; // seconds
+  localAudioUrl?: string;
 }
 
 export interface LanguageOption {
