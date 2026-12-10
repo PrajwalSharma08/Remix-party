@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
   pages: write
   id-token: write
 
@@ -47,6 +48,23 @@ jobs:
     runs-on: ubuntu-latest
     needs: build
     steps:
+      - name: Wait for legacy branch pages run if present
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          for i in $(seq 1 24); do
+            pending=$(curl -sS -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$REPO/actions/runs?head_sha=$SHA" \
+              | node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8")); const legacy=(d.workflow_runs||[]).filter(r=>r.name==="pages build and deployment" && r.status!=="completed"); console.log(legacy.length);')
+            if [ "$pending" = "0" ]; then
+              break
+            fi
+            echo "Waiting for legacy pages build and deployment ($pending running)..."
+            sleep 5
+          done
+          sleep 6
+
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
