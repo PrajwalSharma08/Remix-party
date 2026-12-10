@@ -1,9 +1,23 @@
+import catalogMeta from "@/data/catalogMeta.json";
 import {
+  GenreId,
+  LanguageId,
   LanguageOption,
   PlaylistCollection,
   ShaadiOccasion,
   Song,
 } from "@/types/party";
+
+export interface CatalogMetaShape {
+  totalSongs: number;
+  countsByLang: Partial<Record<LanguageId, number>>;
+  countsByLangGenre: Partial<
+    Record<LanguageId, Partial<Record<GenreId, number>>>
+  >;
+  topArtists: string[];
+}
+
+export const CATALOG_META = catalogMeta as CatalogMetaShape;
 
 export const LANGUAGES: LanguageOption[] = [
   {
@@ -194,18 +208,47 @@ export const FEATURED_ARTISTS: string[] = [
   "Amit Trivedi",
   "Benny Dayal",
   "Zack Knight",
-  "The Weeknd",
-  "Avicii",
-  "Major Lazer",
-  "Calvin Harris",
-  "Ed Sheeran",
-  "Charlie Puth",
+  "Shubh",
+  "KR$NA",
+  "Raftaar",
+  "Seedhe Maut",
+  "MC STAN",
+  "King",
+  "Sonu Nigam",
+  "Kumar Sanu",
+  "Alka Yagnik",
+  "Himesh Reshammiya",
+  "Rahat Fateh Ali Khan",
+  "Daler Mehndi",
+  "Sachin-Jigar",
+  "DJ Chetas",
+  "Arjan Dhillon",
+  "Parmish Verma",
+  "Mankirt Aulakh",
+  "Jassi Gill",
+  "Gurlez Akhtar",
+  "Gur Sidhu",
+  "Pranjal Dahiya",
   "Renuka Panwar",
   "Pawan Singh",
+  "Khesari Lal Yadav",
   "Aditya Gadhvi",
   "Mannat Noor",
   "Devi Sri Prasad",
   "Dhanush",
+  "The Weeknd",
+  "Avicii",
+  "Major Lazer",
+  "Calvin Harris",
+  "David Guetta",
+  "Alan Walker",
+  "Kygo",
+  "KSHMR",
+  "Ed Sheeran",
+  "Charlie Puth",
+  "Drake",
+  "Kendrick Lamar",
+  "Travis Scott",
 ];
 
 export const SONGS: Song[] = [
@@ -968,6 +1011,34 @@ export const PLAYLISTS: PlaylistCollection[] = [
     genre: "edm",
   },
 ];
+
+export function getPlaylistSongCount(playlist: PlaylistCollection): number {
+  if (playlist.language && playlist.genre) {
+    return (
+      CATALOG_META.countsByLangGenre[playlist.language]?.[playlist.genre] ??
+      getSongsForPlaylist(playlist).length
+    );
+  }
+  if (playlist.language) {
+    return (
+      CATALOG_META.countsByLang[playlist.language] ??
+      getSongsForPlaylist(playlist).length
+    );
+  }
+  if (playlist.slug === "diwali-party-songs") {
+    return (
+      (CATALOG_META.countsByLangGenre.hindi?.dance ?? 0) +
+      (CATALOG_META.countsByLangGenre.punjabi?.party ?? 0)
+    );
+  }
+  if (playlist.slug === "shaadi-sangeet" || playlist.slug === "shaadi-baraat") {
+    return (
+      (CATALOG_META.countsByLangGenre.hindi?.wedding ?? 0) +
+      (CATALOG_META.countsByLangGenre.punjabi?.wedding ?? 0)
+    );
+  }
+  return getSongsForPlaylist(playlist).length;
+}
 
 export function getSongsForPlaylist(
   playlist: PlaylistCollection,

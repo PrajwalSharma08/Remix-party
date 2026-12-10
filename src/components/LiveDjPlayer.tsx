@@ -5,6 +5,7 @@ import { CloseSvg, PauseBarsSvg } from "@/components/Icons";
 import { WaveformBar } from "@/components/WaveformBar";
 import { BRAND } from "@/config/brand";
 import { SONGS } from "@/data/songs";
+import { loadAllCatalogs } from "@/lib/catalog";
 import { formatTime } from "@/lib/setlist";
 import {
   addCustomSong,
@@ -98,6 +99,7 @@ export function LiveDjPlayer({
   const [playedSongs, setPlayedSongs] = useState<Song[]>(
     initialQueue[0] ? [initialQueue[0]] : []
   );
+  const [allCatalog, setAllCatalog] = useState<Song[]>(SONGS);
 
   const deckARef = useRef<YTPlayer | null>(null);
   const deckBRef = useRef<YTPlayer | null>(null);
@@ -498,15 +500,21 @@ export function LiveDjPlayer({
     const q = searchQuery.trim().toLowerCase();
     if (!q) return [];
     const seen = new Set<string>();
-    const all = [...queue, ...SONGS];
-    return all.filter((s) => {
-      if (seen.has(s.id)) return false;
-      seen.add(s.id);
-      return (
-        s.title.toLowerCase().includes(q) || s.artist.toLowerCase().includes(q)
-      );
-    });
-  }, [queue, searchQuery]);
+    const all = [...queue, ...allCatalog];
+    const matched: Song[] = [];
+    for (const s of all) {
+      if (seen.has(s.youtubeId)) continue;
+      seen.add(s.youtubeId);
+      if (
+        s.title.toLowerCase().includes(q) ||
+        s.artist.toLowerCase().includes(q)
+      ) {
+        matched.push(s);
+        if (matched.length >= 40) break;
+      }
+    }
+    return matched;
+  }, [queue, allCatalog, searchQuery]);
 
   const handleRequestInModal = async () => {
     const trimmed = searchQuery.trim();
@@ -773,7 +781,10 @@ export function LiveDjPlayer({
               )}
               <button
                 type="button"
-                onClick={() => setPlayNextOpen(true)}
+                onClick={() => {
+                  setPlayNextOpen(true);
+                  loadAllCatalogs().then(setAllCatalog);
+                }}
                 className="rounded-full border-2 border-lime/70 bg-lime/10 px-4 py-1.5 font-display text-lg tracking-wide text-lime transition hover:bg-lime/20"
               >
                 ＋ PLAY NEXT

@@ -11,7 +11,8 @@ import Link from "next/link";
 import { CloseSvg } from "@/components/Icons";
 import { WaveformBar } from "@/components/WaveformBar";
 import { BRAND } from "@/config/brand";
-import { SONGS } from "@/data/songs";
+import { CATALOG_META, SONGS } from "@/data/songs";
+import { loadAllCatalogs } from "@/lib/catalog";
 import { formatTime } from "@/lib/setlist";
 import {
   EMPTY_HOOKS,
@@ -37,6 +38,7 @@ export default function TunePage() {
   const [listening, setListening] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [fullCatalog, setFullCatalog] = useState<Song[]>(SONGS);
 
   const hookMap = useSyncExternalStore(
     subscribeStorage,
@@ -47,9 +49,19 @@ export default function TunePage() {
   const playerRef = useRef<YTPlayerSimple | null>(null);
   const readyRef = useRef(false);
 
+  useEffect(() => {
+    let active = true;
+    loadAllCatalogs().then((all) => {
+      if (active && all.length > 0) setFullCatalog(all);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const songs: Song[] = useMemo(() => {
-    return SONGS.map((s) => applyHookOverride(s, hookMap));
-  }, [hookMap]);
+    return fullCatalog.map((s) => applyHookOverride(s, hookMap));
+  }, [fullCatalog, hookMap]);
 
   const currentSong = songs[index % songs.length];
 
@@ -168,6 +180,12 @@ export default function TunePage() {
     loadSongInPlayer(songs[nextIdx], listening);
   };
 
+  const handleShuffle = () => {
+    const nextIdx = Math.floor(Math.random() * songs.length);
+    setIndex(nextIdx);
+    loadSongInPlayer(songs[nextIdx], listening);
+  };
+
   return (
     <div className="naux-root min-h-dvh bg-ink font-sans text-white">
       <main className="mx-auto flex min-h-dvh max-w-6xl flex-col px-6 pb-20 pt-10 md:px-10">
@@ -186,7 +204,7 @@ export default function TunePage() {
 
         <div className="mt-10">
           <p className="font-display text-xl uppercase tracking-wider text-lime">
-            {songs.length} SONGS READY
+            {Math.max(songs.length, CATALOG_META.totalSongs)} SONGS READY
           </p>
           <h1 className="mt-2 font-display text-[44px] uppercase leading-[0.9] md:text-[clamp(52px,7vw,96px)]">
             HELP PICK THE BEST PART
@@ -246,6 +264,14 @@ export default function TunePage() {
                 className="rounded-2xl border-2 border-white/25 px-6 py-4 font-display text-2xl text-white/75 transition hover:border-white/60 hover:text-white"
               >
                 SKIP
+              </button>
+
+              <button
+                type="button"
+                onClick={handleShuffle}
+                className="rounded-2xl border-2 border-white/25 px-6 py-4 font-display text-2xl text-white/75 transition hover:border-lime hover:text-lime"
+              >
+                SHUFFLE
               </button>
             </div>
 

@@ -1,12 +1,42 @@
+import fs from "node:fs";
+import path from "node:path";
 import React from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { PlaylistSongList } from "@/components/PlaylistSongList";
 import { BRAND } from "@/config/brand";
-import { PLAYLISTS, getSongsForPlaylist } from "@/data/songs";
-import { formatTime } from "@/lib/setlist";
+import {
+  LANGUAGES,
+  PLAYLISTS,
+  SONGS,
+  getSongsForPlaylist,
+} from "@/data/songs";
+import { Song } from "@/types/party";
 
 export function generateStaticParams() {
   return PLAYLISTS.map((p) => ({ slug: p.slug }));
+}
+
+function readServerCatalogForPlaylist(
+  language?: Song["language"]
+): Song[] {
+  const dir = path.join(process.cwd(), "public", "catalog");
+  const langs = language ? [language] : LANGUAGES.map((l) => l.id);
+  const result: Song[] = [];
+
+  for (const lang of langs) {
+    try {
+      const file = path.join(dir, `${lang}.json`);
+      if (fs.existsSync(file)) {
+        const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as Song[];
+        result.push(...parsed);
+      }
+    } catch {
+      // Fallback below
+    }
+  }
+
+  return result.length > 0 ? result : SONGS;
 }
 
 export default async function PlaylistDetailPage({
@@ -18,7 +48,9 @@ export default async function PlaylistDetailPage({
   const playlist = PLAYLISTS.find((p) => p.slug === slug);
   if (!playlist) notFound();
 
-  const songs = getSongsForPlaylist(playlist);
+  const pool = readServerCatalogForPlaylist(playlist.language);
+  const songs = getSongsForPlaylist(playlist, pool);
+  const previewSongs = songs.slice(0, 120);
 
   const query = new URLSearchParams();
   query.set("set", playlist.slug);
@@ -57,31 +89,13 @@ export default async function PlaylistDetailPage({
           </Link>
         </div>
 
-        <ol className="mt-10 border-t-2 border-white/10">
-          {songs.map((song, idx) => (
-            <li
-              key={song.id}
-              className="flex items-center justify-between gap-4 border-b-2 border-white/10 py-4"
-            >
-              <div className="flex min-w-0 items-center gap-4">
-                <span className="w-7 text-right text-lg font-semibold tabular-nums text-white/45">
-                  {idx + 1}
-                </span>
-                <div className="min-w-0">
-                  <p className="truncate font-display text-3xl uppercase leading-none text-white">
-                    {song.title}
-                  </p>
-                  <p className="mt-1 truncate text-base text-white/55">
-                    {song.artist}
-                  </p>
-                </div>
-              </div>
-              <span className="shrink-0 text-sm tabular-nums text-white/50">
-                {formatTime(song.hookStart)}–{formatTime(song.hookEnd)}
-              </span>
-            </li>
-          ))}
-        </ol>
+        <PlaylistSongList
+          initialSongs={previewSongs}
+          totalCount={songs.length}
+          language={playlist.language}
+          genre={playlist.genre}
+          minEnergy={playlist.minEnergy}
+        />
       </main>
     </div>
   );

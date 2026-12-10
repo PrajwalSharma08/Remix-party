@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState, useSyncExternalStore } from "react";
+import React, { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { CloseSvg, InstagramSvg, MarigoldSvg } from "@/components/Icons";
 import { LiveDjPlayer } from "@/components/LiveDjPlayer";
@@ -8,6 +8,7 @@ import { SetlistReview } from "@/components/SetlistReview";
 import { ShaadiDecor } from "@/components/ShaadiDecor";
 import { BRAND } from "@/config/brand";
 import {
+  CATALOG_META,
   FEATURED_ARTISTS,
   LANGUAGES,
   PLAYLISTS,
@@ -15,6 +16,11 @@ import {
   SONGS,
   getSongsForPlaylist,
 } from "@/data/songs";
+import {
+  getCachedCatalogSongs,
+  loadAllCatalogs,
+  loadLanguagesCatalog,
+} from "@/lib/catalog";
 import { formatTime, generateSetlist } from "@/lib/setlist";
 import {
   EMPTY_HOOKS,
@@ -206,6 +212,61 @@ export function PartyWizard() {
   const [playedHistory, setPlayedHistory] = useState<Song[]>([]);
   const [savedDrawerOpen, setSavedDrawerOpen] = useState(false);
   const [setSavedBanner, setSetSavedBanner] = useState(false);
+  const [loadedCatalogSongs, setLoadedCatalogSongs] = useState<Song[]>([]);
+  const [loadingQueue, setLoadingQueue] = useState(false);
+
+  // Hydrate full catalog when deep-linked from /songs/[slug]
+  useEffect(() => {
+    if (!urlSearch) return;
+    let active = true;
+    const params = new URLSearchParams(urlSearch);
+    const setSlug = params.get("set");
+    const langParam = params.get("lang") as LanguageId | null;
+    const kindParam = params.get("kind") as GenreId | null;
+    if (!setSlug && !langParam) return;
+
+    const playlist = setSlug ? PLAYLISTS.find((p) => p.slug === setSlug) : null;
+    const langsToLoad: LanguageId[] = playlist?.language
+      ? [playlist.language]
+      : langParam
+        ? [langParam]
+        : ["hindi", "punjabi"];
+
+    loadLanguagesCatalog(langsToLoad).then((songs) => {
+      if (!active || songs.length === 0) return;
+      const hooks = getTunedHooks();
+      const hydrated = songs.map((s) => applyHookOverride(s, hooks));
+      setLoadedCatalogSongs(hydrated);
+      if (playlist) {
+        const matched = getSongsForPlaylist(playlist, hydrated);
+        const generated = generateSetlist({
+          languages: playlist.language ? [playlist.language] : langsToLoad,
+          genresByLang:
+            playlist.language && playlist.genre
+              ? { [playlist.language]: [playlist.genre] }
+              : {},
+          artists: [],
+          energy: playlist.shaadi === "baraat" ? "bangers" : "peak",
+          crowd: "medium",
+          extraSongs: matched,
+        }).map((s) => applyHookOverride(s, hooks));
+        setQueueOverride(generated);
+      } else if (langParam) {
+        const generated = generateSetlist({
+          languages: [langParam],
+          genresByLang: kindParam ? { [langParam]: [kindParam] } : {},
+          artists: [],
+          energy: "peak",
+          crowd: "medium",
+          extraSongs: hydrated,
+        }).map((s) => applyHookOverride(s, hooks));
+        setQueueOverride(generated);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [urlSearch]);
 
   const savedSets = useSyncExternalStore(
     subscribeStorage,
@@ -224,27 +285,46 @@ export function PartyWizard() {
   );
 
   const hydratedPool = useMemo(() => {
-    return [...customSongs, ...SONGS].map((s) => applyHookOverride(s, hookMap));
-  }, [customSongs, hookMap]);
+    const seen = new Set<string>();
+    const combined: Song[] = [];
+    for (const s of [...customSongs, ...loadedCatalogSongs, ...SONGS]) {
+      if (!seen.has(s.youtubeId)) {
+        seen.add(s.youtubeId);
+        combined.push(applyHookOverride(s, hookMap));
+      }
+    }
+    return combined;
+  }, [customSongs, loadedCatalogSongs, hookMap]);
 
   const langCounts = useMemo(() => {
-    const map: Partial<Record<LanguageId, number>> = {};
-    for (const song of hydratedPool) {
+    const map: Partial<Record<LanguageId, number>> = {
+      ...CATALOG_META.countsByLang,
+    };
+    for (const song of customSongs) {
       map[song.language] = (map[song.language] ?? 0) + 1;
     }
     return map;
-  }, [hydratedPool]);
+  }, [customSongs]);
 
   const allArtists = useMemo(() => {
     const set = new Set<string>(FEATURED_ARTISTS);
-    for (const s of hydratedPool) {
+    const noiseRe =
+      /official|records|music|vevo|topic|studio|channel|production|remix|dj|club|ai|pop chart/i;
+    for (const s of loadedCatalogSongs) {
       for (const part of s.artist.split(",")) {
         const clean = part.trim();
-        if (clean) set.add(clean);
+        if (
+          clean.length >= 3 &&
+          clean.length <= 26 &&
+          !noiseRe.test(clean) &&
+          set.size < 95
+        ) {
+          set.add(clean);
+        }
       }
     }
     return Array.from(set);
-  }, [hydratedPool]);
+  }, [loadedCatalogSongs]);
 
   const visibleArtists = useMemo(() => {
     const q = artistQuery.trim().toLowerCase();
@@ -307,20 +387,30 @@ export function PartyWizard() {
     );
   };
 
-  const buildAndOpenQueue = (nextEnergy: NightEnergy, nextCrowd: CrowdSize) => {
+  const buildAndOpenQueue = async (
+    nextEnergy: NightEnergy,
+    nextCrowd: CrowdSize
+  ) => {
+    setLoadingQueue(true);
+    const langsToFetch: LanguageId[] =
+      selectedLangs.length > 0 ? selectedLangs : ["hindi"];
+    const catalogSongs = await loadLanguagesCatalog(langsToFetch);
+    setLoadedCatalogSongs(catalogSongs);
+
     const hooks = getTunedHooks();
     const customs = getCustomSongs();
     const generated = generateSetlist({
-      languages: selectedLangs,
+      languages: langsToFetch,
       genresByLang,
       artists: selectedArtists,
       energy: nextEnergy,
       crowd: nextCrowd,
       shaadiOccasion: occasion,
-      extraSongs: customs,
+      extraSongs: [...customs, ...catalogSongs],
     }).map((s) => applyHookOverride(s, hooks));
 
     setQueue(generated);
+    setLoadingQueue(false);
     setScreen("queue");
   };
 
@@ -330,10 +420,13 @@ export function PartyWizard() {
     setOccasion(occ.id);
     setEnergy(occ.time);
     setBurstKey((k) => k + 1);
+    const nextLangs =
+      selectedLangs.length === 0 ? occ.defaultLanguages : selectedLangs;
     if (selectedLangs.length === 0) {
-      setSelectedLangs(occ.defaultLanguages);
+      setSelectedLangs(nextLangs);
     }
     setGenresByLang((prev) => ({ ...occ.kinds, ...prev }));
+    loadLanguagesCatalog(nextLangs).then(setLoadedCatalogSongs);
     setStep(0);
   };
 
@@ -372,9 +465,11 @@ export function PartyWizard() {
     setSetSavedBanner(true);
   };
 
-  const handleLoadSavedSet = (saved: SavedSet) => {
+  const handleLoadSavedSet = async (saved: SavedSet) => {
     const hooks = getTunedHooks();
-    const map = new Map(hydratedPool.map((s) => [s.id, s]));
+    const allPool = await loadAllCatalogs();
+    const combined = [...customSongs, ...allPool, ...getCachedCatalogSongs()];
+    const map = new Map(combined.map((s) => [s.id, s]));
     const restored = saved.songIds
       .map((id) => map.get(id))
       .filter((s): s is Song => Boolean(s))
@@ -543,8 +638,8 @@ export function PartyWizard() {
                 HELP PICK THE BEST PART
               </h2>
               <p className="mt-3 text-base leading-relaxed text-white/65">
-                {SONGS.length} songs ready to tune. Drag the IN and OUT markers
-                to the exact drop so the next party hits harder.
+                {CATALOG_META.totalSongs} songs ready to tune. Drag the IN and
+                OUT markers to the exact drop so the next party hits harder.
               </p>
               <Link
                 href="/tune"
@@ -776,10 +871,12 @@ export function PartyWizard() {
                     <div className="mt-3 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                       {langOpt.genres.map((g, idx) => {
                         const active = picked.includes(g.id);
-                        const readyCount = hydratedPool.filter(
-                          (s) =>
-                            s.language === langId && s.genres.includes(g.id)
-                        ).length;
+                        const readyCount =
+                          CATALOG_META.countsByLangGenre[langId]?.[g.id] ??
+                          hydratedPool.filter(
+                            (s) =>
+                              s.language === langId && s.genres.includes(g.id)
+                          ).length;
                         return (
                           <button
                             key={g.id}
@@ -952,6 +1049,11 @@ export function PartyWizard() {
             <h1 className="font-display text-[44px] uppercase leading-[0.9] md:text-[clamp(56px,8vw,120px)]">
               HOW MANY PEOPLE?
             </h1>
+            {loadingQueue && (
+              <p className="mt-3 font-display text-2xl uppercase tracking-wide text-lime">
+                Building tonight&apos;s set from the full library...
+              </p>
+            )}
 
             <div className="mt-8 grid gap-4 md:grid-cols-3">
               {CROWD_CARDS.map((card, idx) => {
@@ -960,10 +1062,11 @@ export function PartyWizard() {
                   <button
                     key={card.id}
                     type="button"
+                    disabled={loadingQueue}
                     aria-pressed={active}
                     onClick={() => {
                       setCrowd(card.id);
-                      buildAndOpenQueue(energy, card.id);
+                      void buildAndOpenQueue(energy, card.id);
                     }}
                     style={{ "--i": idx } as React.CSSProperties}
                     className={`pop-in flex min-h-36 flex-col justify-between rounded-3xl border-4 p-6 text-left transition md:min-h-[clamp(180px,32vh,320px)] md:p-8 ${
@@ -1057,9 +1160,14 @@ export function PartyWizard() {
             type="button"
             disabled={step === 0 && selectedLangs.length === 0}
             onClick={() => {
-              if (step === 0) setStep(1);
-              else if (step === 1) setStep(2);
-              else if (step === 2) setStep(shaadi ? 4 : 3);
+              if (step === 0) {
+                loadLanguagesCatalog(selectedLangs).then(setLoadedCatalogSongs);
+                setStep(1);
+              } else if (step === 1) {
+                setStep(2);
+              } else if (step === 2) {
+                setStep(shaadi ? 4 : 3);
+              }
             }}
             className="h-20 w-full rounded-3xl bg-lime font-display text-4xl tracking-wide text-ink transition hover:scale-[1.01] active:scale-[0.99] disabled:bg-[var(--naux-off)] disabled:text-ink/70 md:h-24 md:w-auto md:px-14 md:text-5xl"
           >

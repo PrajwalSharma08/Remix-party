@@ -1,7 +1,7 @@
 import React from "react";
 import Link from "next/link";
 import { BRAND } from "@/config/brand";
-import { PLAYLISTS, getSongsForPlaylist } from "@/data/songs";
+import { PLAYLISTS, getPlaylistSongCount } from "@/data/songs";
 
 export const metadata = {
   title: `Party Song Lists — ${BRAND.displayName}`,
@@ -27,7 +27,7 @@ export default function SongsIndexPage() {
 
         <div className="mt-10 grid gap-4 sm:grid-cols-2">
           {PLAYLISTS.map((pl) => {
-            const count = getSongsForPlaylist(pl).length;
+            const count = getPlaylistSongCount(pl);
             return (
               <Link
                 key={pl.slug}
