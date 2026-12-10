@@ -3,6 +3,8 @@
 import React, { useState } from "react";
 import { CloseSvg } from "@/components/Icons";
 import { BRAND } from "@/config/brand";
+import { buildSongFromAudioUrl, isDirectAudioUrl } from "@/lib/audioPlaylist";
+import { searchAudiusTracks } from "@/lib/audius";
 import { formatTime } from "@/lib/setlist";
 import { addCustomSong, addSongRequest, extractYouTubeId } from "@/lib/storage";
 import { Song } from "@/types/party";
@@ -33,6 +35,12 @@ export function SetlistReview({
   >("idle");
   const [addedLiveNote, setAddedLiveNote] = useState<string | null>(null);
 
+  const hasDirectAudio = songs.some((s) =>
+    Boolean(s.localAudioUrl || s.streamUrl)
+  );
+  const allDirectAudio =
+    songs.length > 0 && songs.every((s) => Boolean(s.localAudioUrl || s.streamUrl));
+
   const handleRemove = (id: string) => {
     onChangeSongs(songs.filter((s) => s.id !== id));
   };
@@ -59,6 +67,18 @@ export function SetlistReview({
     setAddedLiveNote(null);
 
     try {
+      if (isDirectAudioUrl(trimmed)) {
+        const directSong = buildSongFromAudioUrl(trimmed, 0);
+        addCustomSong(directSong);
+        onAddSongToTop(directSong);
+        setAddedLiveNote(
+          `Added ad-free audio "${directSong.title}" right to the top of tonight's set.`
+        );
+        setRequestStatus("done");
+        setRequestText("");
+        return;
+      }
+
       const ytId = extractYouTubeId(trimmed);
       if (ytId) {
         let title = "Custom Party Track";
@@ -89,11 +109,22 @@ export function SetlistReview({
           durationSec: 210,
           hookStart: 30,
           hookEnd: 95,
+          source: "youtube",
         };
         addCustomSong(newSong);
         addSongRequest(trimmed, ytId);
         onAddSongToTop(newSong);
         setAddedLiveNote(`Added "${title}" right to the top of tonight's set.`);
+      } else if (allDirectAudio) {
+        const hits = await searchAudiusTracks(trimmed);
+        if (hits.length > 0) {
+          onAddSongToTop(hits[0]);
+          setAddedLiveNote(
+            `Added ad-free Audius track "${hits[0].title}" to the top of tonight's set.`
+          );
+        } else {
+          addSongRequest(trimmed);
+        }
       } else {
         addSongRequest(trimmed);
       }
@@ -167,19 +198,19 @@ export function SetlistReview({
               className="flex w-full max-w-2xl basis-full flex-col gap-3 pt-4"
             >
               <label htmlFor="naux-request" className="text-xl text-white/70">
-                Which song? Paste a YouTube link to add it right now, or type a
-                name + artist.
+                Type a song or remix to add via Ad-Free Search, or paste a direct
+                MP3 / YouTube link.
               </label>
               <div className="flex gap-3">
                 <input
                   id="naux-request"
-                  maxLength={200}
+                  maxLength={240}
                   value={requestText}
                   onChange={(e) => {
                     setRequestText(e.target.value);
                     if (requestStatus !== "idle") setRequestStatus("idle");
                   }}
-                  placeholder="e.g. Tauba Tauba, Karan Aujla or https://youtu.be/..."
+                  placeholder="e.g. Tauba Tauba remix, or https://.../song.mp3"
                   className="h-16 flex-1 rounded-2xl border-2 border-white/25 bg-transparent px-5 text-xl text-white placeholder:text-white/30 focus:border-lime focus:outline-none"
                 />
                 <button
@@ -204,9 +235,16 @@ export function SetlistReview({
             </form>
           )}
 
-          <p className="mt-3 text-sm text-white/45 md:text-base">
-            Plays through YouTube: with YouTube Premium there are no ads. Best
-            on a laptop plugged into a speaker.
+          <p
+            className={`mt-3 text-sm md:text-base ${
+              allDirectAudio ? "text-emerald-300/90" : "text-white/45"
+            }`}
+          >
+            {allDirectAudio
+              ? "⚡ Ad-Free DJ Mode (0 Ads): streams directly on any phone or laptop with live 3-Band EQ."
+              : hasDirectAudio
+                ? "⚡ Mixed Set: Audius / MP3 tracks play with 0 ads + live 3-Band EQ; optional YouTube tracks use embed player."
+                : "YouTube Mode (Optional): shows ads unless YouTube Premium is signed in. Switch to Ad-Free Streaming or MP3s on home for 0 ads."}
           </p>
         </div>
 
@@ -260,9 +298,16 @@ export function SetlistReview({
                 </span>
 
                 <div className="min-w-0 flex-1">
-                  <p className="truncate font-display text-[28px] uppercase leading-none tracking-wide text-white md:text-3xl">
-                    {song.title}
-                  </p>
+                  <div className="flex items-center gap-2.5">
+                    <p className="truncate font-display text-[28px] uppercase leading-none tracking-wide text-white md:text-3xl">
+                      {song.title}
+                    </p>
+                    {(song.source === "audius" || song.source === "local") && (
+                      <span className="shrink-0 rounded-full border border-emerald-400/50 bg-emerald-400/10 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-300">
+                        {song.source === "audius" ? "AUDIUS · 0 ADS" : "MP3 · 0 ADS"}
+                      </span>
+                    )}
+                  </div>
                   <p className="mt-1 truncate text-sm text-white/55 md:text-base">
                     {song.artist}
                   </p>

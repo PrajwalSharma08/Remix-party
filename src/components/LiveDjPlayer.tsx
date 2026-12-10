@@ -6,6 +6,7 @@ import { JogWheel } from "@/components/JogWheel";
 import { WaveformBar } from "@/components/WaveformBar";
 import { BRAND } from "@/config/brand";
 import { SONGS } from "@/data/songs";
+import { buildSongFromAudioUrl, isDirectAudioUrl } from "@/lib/audioPlaylist";
 import { searchAudiusTracks } from "@/lib/audius";
 import { loadAllCatalogs } from "@/lib/catalog";
 import { formatTime } from "@/lib/setlist";
@@ -149,6 +150,17 @@ export function LiveDjPlayer({
 
   const readyARef = useRef(false);
   const readyBRef = useRef(false);
+  const initYtDecksRef = useRef<(() => void) | null>(null);
+  const pendingYtARef = useRef<{
+    song: Song;
+    startAt: number;
+    play: boolean;
+  } | null>(null);
+  const pendingYtBRef = useRef<{
+    song: Song;
+    startAt: number;
+    play: boolean;
+  } | null>(null);
   const isTransitioningRef = useRef(false);
   const standbyStartedRef = useRef(false);
   const vuPhaseRef = useRef(0);
@@ -356,7 +368,15 @@ export function LiveDjPlayer({
       audio?.pause();
       const yt = deck === "A" ? deckARef.current : deckBRef.current;
       const ready = deck === "A" ? readyARef.current : readyBRef.current;
-      if (!yt || !ready) return;
+      if (!yt || !ready) {
+        if (deck === "A") {
+          pendingYtARef.current = { song, startAt, play: true };
+        } else {
+          pendingYtBRef.current = { song, startAt, play: true };
+        }
+        initYtDecksRef.current?.();
+        return;
+      }
       try {
         yt.loadVideoById({ videoId: song.youtubeId, startSeconds: startAt });
         yt.playVideo();
@@ -398,7 +418,15 @@ export function LiveDjPlayer({
 
     const yt = deck === "A" ? deckARef.current : deckBRef.current;
     const ready = deck === "A" ? readyARef.current : readyBRef.current;
-    if (!yt || !ready) return;
+    if (!yt || !ready) {
+      if (deck === "A") {
+        pendingYtARef.current = { song, startAt: song.hookStart, play: false };
+      } else {
+        pendingYtBRef.current = { song, startAt: song.hookStart, play: false };
+      }
+      initYtDecksRef.current?.();
+      return;
+    }
     try {
       yt.cueVideoById({
         videoId: song.youtubeId,
@@ -487,9 +515,10 @@ export function LiveDjPlayer({
     [applyVolumes, cueDeck, finishParty, pauseDeck, playDeck]
   );
 
-  // Initialize YouTube IFrame API & first track (YouTube or Direct Stream)
+  // Initialize YouTube IFrame API (only when needed) & first track (YouTube or Direct Stream)
   useEffect(() => {
     let cancelled = false;
+    let ytRequested = false;
     const first = queueRef.current[0];
     const second = queueRef.current[1] ?? null;
 
@@ -503,29 +532,54 @@ export function LiveDjPlayer({
     const initDecks = () => {
       if (cancelled || !window.YT?.Player) return;
       if (deckARef.current || deckBRef.current) return;
-      if (!first) return;
-
-      const ytFirstId = getDirectAudioSrc(first) ? "k4yXQkG2s1E" : first.youtubeId;
+      const ytFallbackSong = queueRef.current.find((s) => !getDirectAudioSrc(s));
+      const ytFirstId =
+        first && !getDirectAudioSrc(first)
+          ? first.youtubeId
+          : pendingYtARef.current?.song.youtubeId ??
+            ytFallbackSong?.youtubeId ??
+            "k4yXQkG2s1E";
       const ytSecondId =
-        second && !getDirectAudioSrc(second) ? second.youtubeId : ytFirstId;
+        second && !getDirectAudioSrc(second)
+          ? second.youtubeId
+          : pendingYtBRef.current?.song.youtubeId ?? ytFirstId;
 
       deckARef.current = new window.YT.Player("naux-deck-A", {
         height: "180",
         width: "320",
         videoId: ytFirstId,
         playerVars: {
-          autoplay: getDirectAudioSrc(first) ? 0 : 1,
+          autoplay: first && !getDirectAudioSrc(first) ? 1 : 0,
           controls: 0,
           disablekb: 1,
           playsinline: 1,
           rel: 0,
-          start: first.hookStart,
+          start: first?.hookStart ?? 0,
         },
         events: {
           onReady: () => {
             readyARef.current = true;
             applyVolumes(crossfaderRef.current, volARef.current, volBRef.current);
-            if (!getDirectAudioSrc(first)) {
+            const pendingA = pendingYtARef.current;
+            pendingYtARef.current = null;
+            if (pendingA) {
+              try {
+                if (pendingA.play) {
+                  deckARef.current?.loadVideoById({
+                    videoId: pendingA.song.youtubeId,
+                    startSeconds: pendingA.startAt,
+                  });
+                  deckARef.current?.playVideo();
+                } else {
+                  deckARef.current?.cueVideoById({
+                    videoId: pendingA.song.youtubeId,
+                    startSeconds: pendingA.startAt,
+                  });
+                }
+              } catch {
+                // ignore
+              }
+            } else if (first && !getDirectAudioSrc(first)) {
               try {
                 deckARef.current?.seekTo(first.hookStart, true);
                 deckARef.current?.playVideo();
@@ -572,7 +626,28 @@ export function LiveDjPlayer({
           onReady: () => {
             readyBRef.current = true;
             applyVolumes(crossfaderRef.current, volARef.current, volBRef.current);
-            if (second && !getDirectAudioSrc(second)) cueDeck("B", second);
+            const pendingB = pendingYtBRef.current;
+            pendingYtBRef.current = null;
+            if (pendingB) {
+              try {
+                if (pendingB.play) {
+                  deckBRef.current?.loadVideoById({
+                    videoId: pendingB.song.youtubeId,
+                    startSeconds: pendingB.startAt,
+                  });
+                  deckBRef.current?.playVideo();
+                } else {
+                  deckBRef.current?.cueVideoById({
+                    videoId: pendingB.song.youtubeId,
+                    startSeconds: pendingB.startAt,
+                  });
+                }
+              } catch {
+                // ignore
+              }
+            } else if (second && !getDirectAudioSrc(second)) {
+              cueDeck("B", second);
+            }
           },
           onStateChange: (ev) => {
             if (liveDeckRef.current !== "B") return;
@@ -597,20 +672,31 @@ export function LiveDjPlayer({
       });
     };
 
-    if (window.YT?.Player) {
-      initDecks();
-    } else {
-      window.onYouTubeIframeAPIReady = initDecks;
-      if (!document.getElementById("yt-iframe-api-script")) {
-        const script = document.createElement("script");
-        script.id = "yt-iframe-api-script";
-        script.src = "https://www.youtube.com/iframe_api";
-        document.body.appendChild(script);
+    const ensureYtLoaded = () => {
+      if (cancelled || ytRequested) return;
+      ytRequested = true;
+      if (window.YT?.Player) {
+        initDecks();
+      } else {
+        window.onYouTubeIframeAPIReady = initDecks;
+        if (!document.getElementById("yt-iframe-api-script")) {
+          const script = document.createElement("script");
+          script.id = "yt-iframe-api-script";
+          script.src = "https://www.youtube.com/iframe_api";
+          document.body.appendChild(script);
+        }
       }
+    };
+
+    initYtDecksRef.current = ensureYtLoaded;
+
+    if (queueRef.current.some((s) => !getDirectAudioSrc(s))) {
+      ensureYtLoaded();
     }
 
     return () => {
       cancelled = true;
+      initYtDecksRef.current = null;
       try {
         deckARef.current?.destroy();
         deckBRef.current?.destroy();
@@ -926,18 +1012,20 @@ export function LiveDjPlayer({
   };
 
   const searchResults = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return [];
+    const raw = searchQuery.trim();
+    const q = raw.toLowerCase();
+    if (!q || isDirectAudioUrl(raw) || extractYouTubeId(raw)) return [];
     const seen = new Set<string>();
+    const audiusSet = new Set(audiusResults.map((r) => r.id));
     const all = [...audiusResults, ...queue, ...allCatalog];
     const matched: Song[] = [];
     for (const s of all) {
       if (seen.has(s.id)) continue;
       seen.add(s.id);
       if (
+        audiusSet.has(s.id) ||
         s.title.toLowerCase().includes(q) ||
-        s.artist.toLowerCase().includes(q) ||
-        s.source === "audius"
+        s.artist.toLowerCase().includes(q)
       ) {
         matched.push(s);
         if (matched.length >= 45) break;
@@ -949,6 +1037,12 @@ export function LiveDjPlayer({
   const handleRequestInModal = async () => {
     const trimmed = searchQuery.trim();
     if (!trimmed) return;
+    if (isDirectAudioUrl(trimmed)) {
+      const customMp3 = buildSongFromAudioUrl(trimmed, 0);
+      addCustomSong(customMp3);
+      handleInsertNext(customMp3);
+      return;
+    }
     const ytId = extractYouTubeId(trimmed);
     if (ytId) {
       let title = "Custom YouTube Track";
@@ -1047,7 +1141,9 @@ export function LiveDjPlayer({
               }`}
             >
               {song.source === "local"
-                ? "LOCAL · 0 ADS"
+                ? song.streamUrl && !song.localAudioUrl
+                  ? "MP3 · 0 ADS"
+                  : "LOCAL · 0 ADS"
                 : song.source === "audius"
                   ? "AUDIUS · 0 ADS"
                   : `NRG ${song.energy}/10`}
@@ -1702,7 +1798,7 @@ export function LiveDjPlayer({
                     setSearchQuery(e.target.value);
                     setRequestedQuery(null);
                   }}
-                  placeholder="Search 7,753+ songs, Audius ad-free remixes, or paste YouTube URL"
+                  placeholder="Search Audius ad-free remixes, 7,753+ catalog, or paste MP3 / YouTube URL"
                   aria-label="Search songs"
                   autoFocus
                   className="w-full flex-1 rounded-2xl border-2 border-white/20 bg-transparent px-5 py-3 text-lg text-white placeholder:text-white/35 focus:border-lime focus:outline-none"
@@ -1801,9 +1897,11 @@ export function LiveDjPlayer({
                     className="mt-3 rounded-full border-2 border-lime px-5 py-2 font-display text-xl tracking-wide text-lime transition hover:bg-lime hover:text-ink"
                   >
                     ＋{" "}
-                    {extractYouTubeId(searchQuery)
-                      ? "ADD YOUTUBE LINK NEXT"
-                      : `REQUEST "${searchQuery.trim().slice(0, 40)}"`}
+                    {isDirectAudioUrl(searchQuery)
+                      ? "ADD AD-FREE MP3 URL NEXT"
+                      : extractYouTubeId(searchQuery)
+                        ? "ADD YOUTUBE LINK NEXT"
+                        : `REQUEST "${searchQuery.trim().slice(0, 40)}"`}
                   </button>
                 </div>
               )}

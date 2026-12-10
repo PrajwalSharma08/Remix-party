@@ -98,17 +98,24 @@ const LANG_AUDIUS_QUERIES: Record<LanguageId, string[]> = {
 };
 
 export async function buildAudiusPartySet(
-  languages: LanguageId[]
+  languages: LanguageId[],
+  options?: { artists?: string[]; limit?: number }
 ): Promise<Song[]> {
   const targetLangs: LanguageId[] =
     languages.length > 0 ? languages : ["hindi", "punjabi", "english"];
 
   const queries = new Set<string>();
+  for (const artist of options?.artists ?? []) {
+    const clean = artist.trim();
+    if (clean) queries.add(`${clean} remix`);
+    if (queries.size >= 4) break;
+  }
   for (const lang of targetLangs) {
     for (const q of LANG_AUDIUS_QUERIES[lang] ?? ["bollywood remix"]) {
       queries.add(q);
-      if (queries.size >= 6) break;
+      if (queries.size >= 7) break;
     }
+    if (queries.size >= 7) break;
   }
 
   const [trending, ...searched] = await Promise.all([
@@ -119,7 +126,7 @@ export async function buildAudiusPartySet(
   const seen = new Set<string>();
   const combined: Song[] = [];
 
-  // Prioritize search matches matching chosen languages, then fill with trending EDM/Dance
+  // Prioritize search matches matching chosen languages/artists, then fill with trending EDM/Dance
   for (const bucket of [...searched, trending]) {
     for (const s of bucket) {
       if (!seen.has(s.id)) {
@@ -129,5 +136,5 @@ export async function buildAudiusPartySet(
     }
   }
 
-  return combined.slice(0, 30);
+  return combined.slice(0, options?.limit ?? 30);
 }

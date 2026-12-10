@@ -22,6 +22,10 @@ import {
   SONGS,
   getSongsForPlaylist,
 } from "@/data/songs";
+import {
+  loadRemoteAudioPlaylist,
+  parseDirectAudioInput,
+} from "@/lib/audioPlaylist";
 import { buildAudiusPartySet } from "@/lib/audius";
 import {
   getCachedCatalogSongs,
@@ -221,17 +225,35 @@ export function PartyWizard() {
   const [setSavedBanner, setSetSavedBanner] = useState(false);
   const [loadedCatalogSongs, setLoadedCatalogSongs] = useState<Song[]>([]);
   const [loadingQueue, setLoadingQueue] = useState(false);
-  const [sourceMode, setSourceMode] = useState<"youtube" | "audius">("youtube");
+  const [sourceMode, setSourceMode] = useState<"audius" | "youtube">("audius");
+  const [customUrlOpen, setCustomUrlOpen] = useState(false);
+  const [customUrlText, setCustomUrlText] = useState("");
+  const [customUrlLoading, setCustomUrlLoading] = useState(false);
+  const [customUrlError, setCustomUrlError] = useState<string | null>(null);
   const bulkFileRef = useRef<HTMLInputElement | null>(null);
 
-  // Hydrate full catalog when deep-linked from /songs/[slug]
+  // Hydrate full catalog or shared ?playlist= URL when deep-linked
   useEffect(() => {
     if (!urlSearch) return;
     let active = true;
     const params = new URLSearchParams(urlSearch);
+    const playlistUrl = params.get("playlist");
     const setSlug = params.get("set");
     const langParam = params.get("lang") as LanguageId | null;
     const kindParam = params.get("kind") as GenreId | null;
+
+    if (playlistUrl) {
+      loadRemoteAudioPlaylist(playlistUrl).then((remoteSongs) => {
+        if (!active || remoteSongs.length === 0) return;
+        const hooks = getTunedHooks();
+        setQueueOverride(remoteSongs.map((s) => applyHookOverride(s, hooks)));
+        setScreenOverride("queue");
+      });
+      return () => {
+        active = false;
+      };
+    }
+
     if (!setSlug && !langParam) return;
 
     const playlist = setSlug ? PLAYLISTS.find((p) => p.slug === setSlug) : null;
@@ -370,7 +392,9 @@ export function PartyWizard() {
     setSelectedArtists([]);
     setArtistQuery("");
     setShowAllArtists(false);
-    setSourceMode("youtube");
+    setSourceMode("audius");
+    setCustomUrlOpen(false);
+    setCustomUrlError(null);
   };
 
   const toggleLanguage = (id: LanguageId) => {
@@ -407,7 +431,11 @@ export function PartyWizard() {
     const hooks = getTunedHooks();
 
     if (sourceMode === "audius") {
-      const audiusSet = await buildAudiusPartySet(langsToFetch);
+      const limit = nextCrowd === "small" ? 18 : nextCrowd === "medium" ? 25 : 30;
+      const audiusSet = await buildAudiusPartySet(langsToFetch, {
+        artists: selectedArtists,
+        limit,
+      });
       if (audiusSet.length > 0) {
         setQueue(audiusSet.map((s) => applyHookOverride(s, hooks)));
         setLoadingQueue(false);
@@ -461,6 +489,34 @@ export function PartyWizard() {
     setQueue(localSongs);
     setScreen("queue");
     e.target.value = "";
+  };
+
+  const handleLoadCustomAudioUrls = async () => {
+    const trimmed = customUrlText.trim();
+    if (!trimmed) {
+      setCustomUrlError("Paste at least one direct .mp3 link or .json/.m3u playlist URL.");
+      return;
+    }
+
+    setCustomUrlLoading(true);
+    setCustomUrlError(null);
+    const { directSongs, playlistUrls } = parseDirectAudioInput(trimmed);
+    const remoteLists = await Promise.all(
+      playlistUrls.map((u) => loadRemoteAudioPlaylist(u))
+    );
+    const combined = [...directSongs, ...remoteLists.flat()];
+    setCustomUrlLoading(false);
+
+    if (combined.length === 0) {
+      setCustomUrlError(
+        "No valid direct MP3/WAV/M4A links or JSON/M3U playlists found (YouTube links aren't ad-free direct audio)."
+      );
+      return;
+    }
+
+    setQueue(combined.slice(0, 80));
+    setCustomUrlOpen(false);
+    setScreen("queue");
   };
 
   const handleSelectShaadiOccasion = (occId: ShaadiOccasionId) => {
@@ -855,18 +911,6 @@ export function PartyWizard() {
             <div className="mt-6 flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
-                aria-pressed={sourceMode === "youtube"}
-                onClick={() => setSourceMode("youtube")}
-                className={`rounded-full border-2 px-4 py-1.5 font-display text-lg tracking-wide transition ${
-                  sourceMode === "youtube"
-                    ? "border-lime bg-lime text-ink"
-                    : "border-white/20 text-white/75 hover:border-white/45"
-                }`}
-              >
-                ▶ YOUTUBE ({CATALOG_META.totalSongs} ORIGINALS)
-              </button>
-              <button
-                type="button"
                 aria-pressed={sourceMode === "audius"}
                 onClick={() => setSourceMode("audius")}
                 className={`rounded-full border-2 px-4 py-1.5 font-display text-lg tracking-wide transition ${
@@ -884,6 +928,33 @@ export function PartyWizard() {
               >
                 📁 LOCAL MP3s (0 ADS)
               </button>
+              <button
+                type="button"
+                aria-expanded={customUrlOpen}
+                onClick={() => {
+                  setCustomUrlOpen((v) => !v);
+                  setCustomUrlError(null);
+                }}
+                className={`rounded-full border-2 px-4 py-1.5 font-display text-lg tracking-wide transition ${
+                  customUrlOpen
+                    ? "border-lime bg-lime text-ink"
+                    : "border-white/25 bg-white/5 text-white/85 hover:border-lime hover:text-lime"
+                }`}
+              >
+                🔗 MP3 / PLAYLIST URL (0 ADS)
+              </button>
+              <button
+                type="button"
+                aria-pressed={sourceMode === "youtube"}
+                onClick={() => setSourceMode("youtube")}
+                className={`rounded-full border-2 px-4 py-1.5 font-display text-lg tracking-wide transition ${
+                  sourceMode === "youtube"
+                    ? "border-lime bg-lime text-ink"
+                    : "border-white/15 text-white/55 hover:border-white/35 hover:text-white/80"
+                }`}
+              >
+                ▶ YOUTUBE (OPTIONAL · {CATALOG_META.totalSongs})
+              </button>
               <input
                 ref={bulkFileRef}
                 type="file"
@@ -894,11 +965,71 @@ export function PartyWizard() {
               />
             </div>
 
-            {sourceMode === "audius" && (
+            {customUrlOpen && (
+              <div className="mt-4 rounded-2xl border-2 border-white/15 bg-white/[0.03] p-4 sm:p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-display text-2xl uppercase tracking-wide text-lime">
+                    LOAD AD-FREE MP3 LINKS OR JSON / M3U PLAYLIST
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setCustomUrlOpen(false)}
+                    className="text-sm text-white/50 hover:text-white"
+                  >
+                    Close ✕
+                  </button>
+                </div>
+                <p className="mt-1 text-sm text-white/65">
+                  Paste direct `.mp3`/`.m4a`/`.wav` URLs (one per line, or{" "}
+                  <span className="font-mono text-white/80">
+                    Song Title | https://.../song.mp3
+                  </span>
+                  ) or a hosted `.json` / `.m3u` playlist URL. You can also share{" "}
+                  <span className="font-mono text-white/80">
+                    ?playlist=https://.../party.json
+                  </span>{" "}
+                  directly.
+                </p>
+                <textarea
+                  rows={4}
+                  value={customUrlText}
+                  onChange={(e) => {
+                    setCustomUrlText(e.target.value);
+                    if (customUrlError) setCustomUrlError(null);
+                  }}
+                  placeholder={`https://example.com/party-playlist.json\nor\nTauba Tauba | https://cdn.example.com/tauba-tauba.mp3`}
+                  className="mt-3 w-full rounded-2xl border-2 border-white/20 bg-ink px-4 py-3 font-mono text-sm text-white placeholder:text-white/30 focus:border-lime focus:outline-none"
+                />
+                {customUrlError && (
+                  <p className="mt-2 text-sm text-amber-300">{customUrlError}</p>
+                )}
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+                  <span className="text-xs text-white/45">
+                    0 ads on every phone &amp; laptop · Full 3-Band EQ enabled
+                  </span>
+                  <button
+                    type="button"
+                    disabled={customUrlLoading}
+                    onClick={() => void handleLoadCustomAudioUrls()}
+                    className="rounded-2xl bg-emerald-400 px-6 py-2.5 font-display text-xl tracking-wide text-ink transition hover:opacity-90 disabled:opacity-45"
+                  >
+                    {customUrlLoading ? "LOADING…" : "LOAD AD-FREE SET →"}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {sourceMode === "audius" ? (
               <p className="mt-3 text-sm text-emerald-300/90">
-                ⚡ Ad-Free DJ Mode active: streams full-length remixes, mashups
-                &amp; EDM directly via Audius with zero ads on any phone or
-                laptop + live 3-Band EQ.
+                ⚡ Ad-Free DJ Mode (Default): streams full-length remixes, mashups
+                &amp; EDM directly via Audius with zero ads on any phone or laptop
+                + live 3-Band EQ.
+              </p>
+            ) : (
+              <p className="mt-3 text-sm text-amber-300/85">
+                YouTube Mode (Optional): includes {CATALOG_META.totalSongs}{" "}
+                originals, but shows YouTube ads unless YouTube Premium is
+                signed in on this browser.
               </p>
             )}
 
@@ -927,7 +1058,9 @@ export function PartyWizard() {
                         pressed ? "text-ink/75" : "text-white/55"
                       }`}
                     >
-                      {count} songs ready
+                      {sourceMode === "audius"
+                        ? "Ad-free remixes · 0 ads"
+                        : `${count} songs ready`}
                     </span>
                   </button>
                 );
@@ -1191,7 +1324,7 @@ export function PartyWizard() {
         {step === 0 && (
           <footer className="mt-16 border-t-2 border-white/10 pt-8 text-sm text-white/45 md:text-base">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-              <span>Plays through YouTube</span>
+              <span>Streams ad-free via Audius · Local MP3s · Optional YouTube</span>
               <span>·</span>
               <Link href="/songs" className="transition hover:text-lime">
                 Song lists
