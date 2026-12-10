@@ -1,0 +1,1069 @@
+"use client";
+
+import React, { useMemo, useState, useSyncExternalStore } from "react";
+import Link from "next/link";
+import { CloseSvg, InstagramSvg, MarigoldSvg } from "@/components/Icons";
+import { LiveDjPlayer } from "@/components/LiveDjPlayer";
+import { SetlistReview } from "@/components/SetlistReview";
+import { ShaadiDecor } from "@/components/ShaadiDecor";
+import { BRAND } from "@/config/brand";
+import {
+  FEATURED_ARTISTS,
+  LANGUAGES,
+  PLAYLISTS,
+  SHAADI_OCCASIONS,
+  SONGS,
+  getSongsForPlaylist,
+} from "@/data/songs";
+import { formatTime, generateSetlist } from "@/lib/setlist";
+import {
+  EMPTY_HOOKS,
+  EMPTY_SETS,
+  EMPTY_SONGS,
+  applyHookOverride,
+  deleteSavedSet,
+  getCustomSongs,
+  getSavedSets,
+  getTunedHooks,
+  saveSet,
+  subscribeStorage,
+} from "@/lib/storage";
+import {
+  CrowdSize,
+  GenreId,
+  LanguageId,
+  NightEnergy,
+  SavedSet,
+  ShaadiOccasionId,
+  Song,
+} from "@/types/party";
+
+type ScreenMode = "wizard" | "queue" | "live" | "recap";
+
+const ENERGY_CARDS: { id: NightEnergy; title: string; sub: string }[] = [
+  { id: "bangers", title: "Only bangers", sub: "High energy only, no slow songs" },
+  { id: "warmup", title: "Warming up", sub: "People arriving, building slowly" },
+  { id: "peak", title: "Peak", sub: "Full room, dancefloor energy" },
+  { id: "winddown", title: "Winding down", sub: "Late, easing off" },
+];
+
+const CROWD_CARDS: { id: CrowdSize; title: string; sub: string }[] = [
+  { id: "small", title: "4–6", sub: "Music you can talk over" },
+  { id: "medium", title: "10–20", sub: "A proper party" },
+  { id: "large", title: "20+", sub: "A dancefloor" },
+];
+
+export interface PartyWizardProps {
+  initialSetSlug?: string | null;
+  initialLang?: string | null;
+  initialKind?: string | null;
+  initialShaadi?: string | null;
+}
+
+function buildInitialPreset(props: PartyWizardProps) {
+  let screen: ScreenMode = "wizard";
+  let shaadi = false;
+  let occasion: ShaadiOccasionId | null = null;
+  let energy: NightEnergy = "peak";
+  let selectedLangs: LanguageId[] = [];
+  let genresByLang: Partial<Record<LanguageId, GenreId[]>> = {};
+  let queue: Song[] = [];
+
+  if (props.initialShaadi) {
+    const occ = SHAADI_OCCASIONS.find((o) => o.id === props.initialShaadi);
+    if (occ) {
+      shaadi = true;
+      occasion = occ.id;
+      energy = occ.time;
+      selectedLangs = occ.defaultLanguages;
+      genresByLang = occ.kinds;
+    }
+  }
+
+  if (props.initialSetSlug) {
+    const playlist = PLAYLISTS.find((p) => p.slug === props.initialSetSlug);
+    if (playlist) {
+      if (playlist.language) selectedLangs = [playlist.language];
+      if (playlist.language && playlist.genre) {
+        genresByLang = { [playlist.language]: [playlist.genre] };
+      }
+      queue = getSongsForPlaylist(playlist, SONGS).slice(0, 30);
+      screen = "queue";
+      return { screen, shaadi, occasion, energy, selectedLangs, genresByLang, queue };
+    }
+  }
+
+  if (props.initialLang) {
+    const langId = props.initialLang as LanguageId;
+    const kindId = props.initialKind as GenreId | null;
+    selectedLangs = [langId];
+    genresByLang = kindId ? { [langId]: [kindId] } : {};
+    queue = generateSetlist({
+      languages: [langId],
+      genresByLang,
+      artists: [],
+      energy: "peak",
+      crowd: "medium",
+    });
+    screen = "queue";
+  }
+
+  return { screen, shaadi, occasion, energy, selectedLangs, genresByLang, queue };
+}
+
+export function PartyWizard(props: PartyWizardProps) {
+  const initial = useMemo(() => buildInitialPreset(props), [props]);
+
+  const [screen, setScreen] = useState<ScreenMode>(initial.screen);
+  // Steps: -1 = Shaadi Occasion, 0 = Languages, 1 = Vibes, 2 = Artists, 3 = Energy, 4 = Crowd
+  const [step, setStep] = useState<number>(0);
+
+  const [shaadi, setShaadi] = useState(initial.shaadi);
+  const [occasion, setOccasion] = useState<ShaadiOccasionId | null>(
+    initial.occasion
+  );
+  const [burstKey, setBurstKey] = useState(0);
+
+  const [selectedLangs, setSelectedLangs] = useState<LanguageId[]>(
+    initial.selectedLangs
+  );
+  const [genresByLang, setGenresByLang] = useState<
+    Partial<Record<LanguageId, GenreId[]>>
+  >(initial.genresByLang);
+  const [selectedArtists, setSelectedArtists] = useState<string[]>([]);
+  const [artistQuery, setArtistQuery] = useState("");
+  const [showAllArtists, setShowAllArtists] = useState(false);
+
+  const [energy, setEnergy] = useState<NightEnergy>(initial.energy);
+  const [crowd, setCrowd] = useState<CrowdSize>("medium");
+
+  const [queue, setQueue] = useState<Song[]>(initial.queue);
+  const [playedHistory, setPlayedHistory] = useState<Song[]>([]);
+  const [savedDrawerOpen, setSavedDrawerOpen] = useState(false);
+  const [setSavedBanner, setSetSavedBanner] = useState(false);
+
+  const savedSets = useSyncExternalStore(
+    subscribeStorage,
+    getSavedSets,
+    () => EMPTY_SETS
+  );
+  const customSongs = useSyncExternalStore(
+    subscribeStorage,
+    getCustomSongs,
+    () => EMPTY_SONGS
+  );
+  const hookMap = useSyncExternalStore(
+    subscribeStorage,
+    getTunedHooks,
+    () => EMPTY_HOOKS
+  );
+
+  const hydratedPool = useMemo(() => {
+    return [...customSongs, ...SONGS].map((s) => applyHookOverride(s, hookMap));
+  }, [customSongs, hookMap]);
+
+  const langCounts = useMemo(() => {
+    const map: Partial<Record<LanguageId, number>> = {};
+    for (const song of hydratedPool) {
+      map[song.language] = (map[song.language] ?? 0) + 1;
+    }
+    return map;
+  }, [hydratedPool]);
+
+  const allArtists = useMemo(() => {
+    const set = new Set<string>(FEATURED_ARTISTS);
+    for (const s of hydratedPool) {
+      for (const part of s.artist.split(",")) {
+        const clean = part.trim();
+        if (clean) set.add(clean);
+      }
+    }
+    return Array.from(set);
+  }, [hydratedPool]);
+
+  const visibleArtists = useMemo(() => {
+    const q = artistQuery.trim().toLowerCase();
+    if (q) {
+      return allArtists.filter((a) => a.toLowerCase().includes(q));
+    }
+    return showAllArtists ? allArtists : allArtists.slice(0, 28);
+  }, [allArtists, artistQuery, showAllArtists]);
+
+  const displayStepNumber = useMemo(() => {
+    if (!shaadi) return step + 1;
+    const mapping: Record<number, number> = {
+      [-1]: 1,
+      0: 2,
+      1: 3,
+      2: 4,
+      4: 5,
+    };
+    return mapping[step] ?? 1;
+  }, [shaadi, step]);
+
+  const resetHome = () => {
+    setScreen("wizard");
+    setStep(0);
+    setShaadi(false);
+    setOccasion(null);
+    setBurstKey(0);
+    setSelectedLangs([]);
+    setGenresByLang({});
+    setSelectedArtists([]);
+    setArtistQuery("");
+    setShowAllArtists(false);
+  };
+
+  const toggleLanguage = (id: LanguageId) => {
+    setSelectedLangs((prev) =>
+      prev.includes(id) ? prev.filter((l) => l !== id) : [...prev, id]
+    );
+  };
+
+  const toggleGenre = (lang: LanguageId, genre: GenreId) => {
+    setGenresByLang((prev) => {
+      const current = prev[lang] ?? [];
+      const next = current.includes(genre)
+        ? current.filter((g) => g !== genre)
+        : [...current, genre];
+      return { ...prev, [lang]: next };
+    });
+  };
+
+  const toggleArtist = (artist: string) => {
+    setSelectedArtists((prev) =>
+      prev.includes(artist)
+        ? prev.filter((a) => a !== artist)
+        : [...prev, artist]
+    );
+  };
+
+  const buildAndOpenQueue = (nextEnergy: NightEnergy, nextCrowd: CrowdSize) => {
+    const hooks = getTunedHooks();
+    const customs = getCustomSongs();
+    const generated = generateSetlist({
+      languages: selectedLangs,
+      genresByLang,
+      artists: selectedArtists,
+      energy: nextEnergy,
+      crowd: nextCrowd,
+      shaadiOccasion: occasion,
+      extraSongs: customs,
+    }).map((s) => applyHookOverride(s, hooks));
+
+    setQueue(generated);
+    setScreen("queue");
+  };
+
+  const handleSelectShaadiOccasion = (occId: ShaadiOccasionId) => {
+    const occ = SHAADI_OCCASIONS.find((o) => o.id === occId);
+    if (!occ) return;
+    setOccasion(occ.id);
+    setEnergy(occ.time);
+    setBurstKey((k) => k + 1);
+    if (selectedLangs.length === 0) {
+      setSelectedLangs(occ.defaultLanguages);
+    }
+    setGenresByLang((prev) => ({ ...occ.kinds, ...prev }));
+    setStep(0);
+  };
+
+  const summaryPillLabel = useMemo(() => {
+    const langText =
+      selectedLangs.length > 0
+        ? selectedLangs.map((l) => l.toUpperCase()).join(" + ")
+        : "HINDI";
+    const energyLabel =
+      ENERGY_CARDS.find((e) => e.id === energy)?.title ?? "Peak";
+    const crowdLabel =
+      CROWD_CARDS.find((c) => c.id === crowd)?.title ?? "10–20";
+    const occText = occasion ? `${occasion.toUpperCase()} · ` : "";
+    return `${occText}${langText} · ${energyLabel} · ${crowdLabel}`;
+  }, [selectedLangs, energy, crowd, occasion]);
+
+  const handleSaveCurrentSet = () => {
+    const langLabels = selectedLangs
+      .map((l) => LANGUAGES.find((opt) => opt.id === l)?.label ?? l)
+      .join(" + ");
+    const name = occasion
+      ? `${occasion.toUpperCase()} · ${langLabels || "Party"}`
+      : `${langLabels || "Party"} Mix`;
+    saveSet({
+      id: `set-${Date.now()}`,
+      name,
+      createdAt: new Date().toISOString(),
+      languages: selectedLangs.length > 0 ? selectedLangs : ["hindi"],
+      energy,
+      crowd,
+      shaadiOccasion: occasion,
+      songIds: (playedHistory.length > 0 ? playedHistory : queue).map(
+        (s) => s.id
+      ),
+    });
+    setSetSavedBanner(true);
+  };
+
+  const handleLoadSavedSet = (saved: SavedSet) => {
+    const hooks = getTunedHooks();
+    const map = new Map(hydratedPool.map((s) => [s.id, s]));
+    const restored = saved.songIds
+      .map((id) => map.get(id))
+      .filter((s): s is Song => Boolean(s))
+      .map((s) => applyHookOverride(s, hooks));
+
+    setSelectedLangs(saved.languages);
+    setEnergy(saved.energy);
+    setCrowd(saved.crowd);
+    if (saved.shaadiOccasion) {
+      setShaadi(true);
+      setOccasion(saved.shaadiOccasion);
+    } else {
+      setShaadi(false);
+      setOccasion(null);
+    }
+    setQueue(restored.length > 0 ? restored : hydratedPool.slice(0, 20));
+    setSavedDrawerOpen(false);
+    setScreen("queue");
+  };
+
+  if (screen === "queue") {
+    return (
+      <>
+        <ShaadiDecor on={shaadi} occasion={occasion} burstKey={burstKey} />
+        <SetlistReview
+          songs={queue}
+          onChangeSongs={setQueue}
+          onAddSongToTop={(song) => {
+            setQueue((prev) => [song, ...prev]);
+          }}
+          onBack={() => {
+            setScreen("wizard");
+            setStep(4);
+          }}
+          onExit={resetHome}
+          onApprove={() => setScreen("live")}
+        />
+      </>
+    );
+  }
+
+  if (screen === "live") {
+    return (
+      <>
+        <ShaadiDecor on={shaadi} occasion={occasion} burstKey={0} calm />
+        <LiveDjPlayer
+          initialQueue={queue}
+          summaryLabel={summaryPillLabel}
+          onChangeAnswers={() => setScreen("queue")}
+          onExitSet={(played) => {
+            setPlayedHistory(played);
+            setSetSavedBanner(false);
+            setScreen("recap");
+          }}
+          onUpdateSongHooks={() => {
+            // Persisted automatically via storage store
+          }}
+        />
+      </>
+    );
+  }
+
+  if (screen === "recap") {
+    return (
+      <div className="naux-root min-h-dvh bg-ink font-sans text-white">
+        <ShaadiDecor on={shaadi} occasion={occasion} burstKey={0} calm />
+        <main className="mx-auto flex min-h-dvh max-w-6xl flex-col px-6 pb-20 pt-10 md:px-10">
+          <header className="flex items-center justify-between font-display text-3xl tracking-wide">
+            <button
+              type="button"
+              onClick={resetHome}
+              className="text-lime transition hover:opacity-85"
+            >
+              {BRAND.name}
+            </button>
+            <button
+              type="button"
+              onClick={resetHome}
+              aria-label="Exit to home"
+              className="flex h-14 min-w-14 items-center justify-center rounded-full border-2 border-white/30 text-white/75 transition hover:border-lime hover:text-lime"
+            >
+              <CloseSvg className="h-6 w-6" />
+            </button>
+          </header>
+
+          <div className="mt-12 grid gap-10 md:grid-cols-[1.3fr_0.9fr] md:items-start">
+            <div>
+              <h1 className="font-display text-[48px] uppercase leading-[0.9] md:text-[clamp(56px,7vw,108px)]">
+                THAT WAS THE SET
+              </h1>
+              <p className="mt-4 text-xl text-white/65">
+                {playedHistory.length} song
+                {playedHistory.length === 1 ? "" : "s"} played tonight.
+              </p>
+
+              {/* Save Set Box */}
+              <div className="mt-8 rounded-3xl border-2 border-white/15 p-6">
+                {setSavedBanner ? (
+                  <div className="flex flex-wrap items-center justify-between gap-4">
+                    <p className="font-display text-3xl uppercase text-lime">
+                      SAVED TO THIS BROWSER ✓
+                    </p>
+                    <button
+                      type="button"
+                      onClick={resetHome}
+                      className="rounded-2xl bg-lime px-6 py-3 font-display text-2xl text-ink"
+                    >
+                      PLAY ANOTHER SET →
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center justify-between gap-4">
+                    <p className="font-display text-3xl uppercase">
+                      SAVE THIS SET?
+                    </p>
+                    <div className="flex gap-3">
+                      <button
+                        type="button"
+                        onClick={handleSaveCurrentSet}
+                        className="rounded-2xl bg-lime px-7 py-3 font-display text-2xl text-ink transition hover:opacity-90"
+                      >
+                        YES
+                      </button>
+                      <button
+                        type="button"
+                        onClick={resetHome}
+                        className="rounded-2xl border-2 border-white/25 px-7 py-3 font-display text-2xl text-white/80 transition hover:border-lime hover:text-lime"
+                      >
+                        NO
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <ol className="mt-8 border-t-2 border-white/10">
+                {playedHistory.map((s, idx) => (
+                  <li
+                    key={`${s.id}-${idx}`}
+                    className="flex items-center justify-between border-b-2 border-white/10 py-3"
+                  >
+                    <div className="flex items-center gap-4">
+                      <span className="w-6 text-right text-base font-semibold tabular-nums text-white/40">
+                        {idx + 1}
+                      </span>
+                      <div>
+                        <p className="font-display text-2xl uppercase text-white">
+                          {s.title}
+                        </p>
+                        <p className="text-sm text-white/55">{s.artist}</p>
+                      </div>
+                    </div>
+                    <span className="text-sm tabular-nums text-white/45">
+                      {formatTime(s.hookStart)}–{formatTime(s.hookEnd)}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            </div>
+
+            <div className="rounded-3xl border-2 border-lime/40 bg-lime/5 p-7">
+              <p className="font-display text-xl uppercase tracking-wider text-lime">
+                GOT 2 MINUTES?
+              </p>
+              <h2 className="mt-2 font-display text-4xl uppercase leading-none text-white">
+                HELP PICK THE BEST PART
+              </h2>
+              <p className="mt-3 text-base leading-relaxed text-white/65">
+                {SONGS.length} songs ready to tune. Drag the IN and OUT markers
+                to the exact drop so the next party hits harder.
+              </p>
+              <Link
+                href="/tune"
+                className="mt-6 inline-block rounded-2xl bg-lime px-6 py-3 font-display text-2xl text-ink transition hover:opacity-90"
+              >
+                HELP TUNE SONGS →
+              </Link>
+            </div>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  return (
+    <div className="naux-root min-h-dvh bg-ink font-sans text-white">
+      <ShaadiDecor on={shaadi} occasion={occasion} burstKey={burstKey} />
+
+      <main className="mx-auto flex min-h-dvh max-w-6xl flex-col px-6 pb-36 pt-10 md:px-10 md:pb-44">
+        {/* Top Bar */}
+        <header className="flex items-center justify-between font-display text-3xl tracking-wide">
+          <button
+            type="button"
+            onClick={resetHome}
+            aria-label={`${BRAND.displayName} home`}
+            className="text-lime transition hover:opacity-85"
+          >
+            {BRAND.name}
+          </button>
+
+          <div className="flex items-center gap-5">
+            {step === 0 && !shaadi && (
+              <button
+                type="button"
+                onClick={() => setSavedDrawerOpen(true)}
+                className="text-2xl text-white/60 transition hover:text-white md:text-3xl"
+              >
+                SAVED SETS{savedSets.length > 0 ? ` (${savedSets.length})` : ""}
+              </button>
+            )}
+            <span className="text-white/50 tabular-nums">
+              {displayStepNumber} / 5
+            </span>
+            {(step !== 0 || shaadi) && (
+              <button
+                type="button"
+                onClick={resetHome}
+                aria-label="Exit to home"
+                className="flex h-14 min-w-14 items-center justify-center rounded-full border-2 border-white/30 text-white/75 transition hover:border-lime hover:text-lime"
+              >
+                <CloseSvg className="h-6 w-6" />
+              </button>
+            )}
+          </div>
+        </header>
+
+        {/* STEP -1: SHAADI FUNCTION SELECT */}
+        {step === -1 && (
+          <section className="mt-10 flex-1">
+            <button
+              type="button"
+              onClick={() => {
+                setShaadi(false);
+                setOccasion(null);
+                setStep(0);
+              }}
+              className="mb-4 font-display text-2xl text-white/55 transition hover:text-white"
+            >
+              ← BACK
+            </button>
+            <h1 className="font-display text-[44px] uppercase leading-[0.9] md:text-[clamp(56px,8vw,120px)]">
+              WHICH FUNCTION?
+            </h1>
+            <p className="mt-4 text-lg text-white/70 md:text-2xl">
+              Shaadi mode. Pick what&apos;s happening right now.
+            </p>
+
+            <div className="mt-8 grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-4">
+              {SHAADI_OCCASIONS.map((occ, idx) => {
+                const active = occasion === occ.id;
+                return (
+                  <button
+                    key={occ.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => handleSelectShaadiOccasion(occ.id)}
+                    style={
+                      {
+                        "--i": idx,
+                        "--occ": occ.accent,
+                      } as React.CSSProperties
+                    }
+                    className={`pop-in occ-tile flex min-h-32 flex-col justify-between rounded-3xl border-4 p-5 text-left transition md:min-h-40 md:p-6 ${
+                      active
+                        ? "border-lime bg-lime text-ink"
+                        : "border-white/20 text-white"
+                    }`}
+                  >
+                    <span className="font-display text-3xl uppercase leading-none tracking-wide md:text-5xl">
+                      {occ.label}
+                    </span>
+                    <span
+                      className={`mt-3 text-sm md:text-base ${
+                        active ? "text-ink/80" : "text-white/65"
+                      }`}
+                    >
+                      {occ.subtitle}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* STEP 0: LANGUAGES */}
+        {step === 0 && (
+          <section className="mt-10 flex-1">
+            {shaadi && (
+              <button
+                type="button"
+                onClick={() => setStep(-1)}
+                className="mb-4 font-display text-2xl text-white/55 transition hover:text-white"
+              >
+                ← BACK
+              </button>
+            )}
+            <h1 className="font-display text-[44px] uppercase leading-[0.9] md:text-[clamp(56px,8vw,120px)]">
+              WHAT ARE WE PLAYING?
+            </h1>
+
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-4">
+              <p className="text-lg text-white/70 md:text-2xl">
+                {shaadi
+                  ? "Pick every language the family wants."
+                  : "Pick every language the room wants."}
+              </p>
+
+              {shaadi ? (
+                <button
+                  type="button"
+                  onClick={() => setStep(-1)}
+                  className="rounded-full border-2 border-lime/70 bg-lime/10 px-4 py-1.5 font-display text-lg uppercase tracking-wide text-lime transition hover:bg-lime/20 md:text-xl"
+                >
+                  {occasion ?? "SHAADI"} · CHANGE
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShaadi(true);
+                    setOccasion(null);
+                    setBurstKey((k) => k + 1);
+                    setStep(-1);
+                  }}
+                  className="shaadi-cta flex items-center gap-3 rounded-full bg-[linear-gradient(90deg,#ffd166,#ffb703_45%,#fb8500)] px-5 py-2.5 font-display text-xl tracking-wide text-[#5c0a17] shadow-[0_0_32px_rgba(255,183,3,0.35)] transition hover:scale-[1.02] md:px-6 md:text-2xl"
+                >
+                  <MarigoldSvg className="genda-turn h-6 w-6 shrink-0" />
+                  <span>HAVING A SHAADI? →</span>
+                </button>
+              )}
+            </div>
+
+            <div className="mt-8 grid gap-4 sm:grid-cols-2">
+              {LANGUAGES.map((lang, idx) => {
+                const pressed = selectedLangs.includes(lang.id);
+                const count = langCounts[lang.id] ?? 0;
+                return (
+                  <button
+                    key={lang.id}
+                    type="button"
+                    aria-pressed={pressed}
+                    onClick={() => toggleLanguage(lang.id)}
+                    style={{ "--i": idx } as React.CSSProperties}
+                    className={`pop-in flex min-h-28 flex-col justify-between rounded-3xl border-4 p-5 text-left transition md:min-h-36 md:p-6 ${
+                      pressed
+                        ? "border-lime bg-lime text-ink"
+                        : "border-white/15 bg-transparent text-white hover:border-white/40"
+                    }`}
+                  >
+                    <span className="font-display text-4xl uppercase leading-none tracking-wide md:text-5xl">
+                      {lang.label}
+                    </span>
+                    <span
+                      className={`mt-2 text-base ${
+                        pressed ? "text-ink/75" : "text-white/55"
+                      }`}
+                    >
+                      {count} songs ready
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <p className="mt-5 text-base text-white/40">
+              Coming soon: Rajasthani, Kannada, Malayalam.
+            </p>
+          </section>
+        )}
+
+        {/* STEP 1: VIBES / GENRES */}
+        {step === 1 && (
+          <section className="mt-10 flex-1">
+            <button
+              type="button"
+              onClick={() => setStep(0)}
+              className="mb-4 font-display text-2xl text-white/55 transition hover:text-white"
+            >
+              ← BACK
+            </button>
+            <h1 className="font-display text-[44px] uppercase leading-[0.9] md:text-[clamp(56px,8vw,120px)]">
+              WHAT KIND?
+            </h1>
+            <p className="mt-4 text-lg text-white/70 md:text-2xl">
+              Optional. Skip a language to take anything in it.
+            </p>
+
+            <div className="mt-8 space-y-8">
+              {selectedLangs.map((langId) => {
+                const langOpt = LANGUAGES.find((l) => l.id === langId);
+                if (!langOpt) return null;
+                const picked = genresByLang[langId] ?? [];
+                return (
+                  <div key={langId}>
+                    <h2 className="font-display text-3xl uppercase text-white/60">
+                      {langOpt.label}
+                    </h2>
+                    <div className="mt-3 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                      {langOpt.genres.map((g, idx) => {
+                        const active = picked.includes(g.id);
+                        const readyCount = hydratedPool.filter(
+                          (s) =>
+                            s.language === langId && s.genres.includes(g.id)
+                        ).length;
+                        return (
+                          <button
+                            key={g.id}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => toggleGenre(langId, g.id)}
+                            style={{ "--i": idx } as React.CSSProperties}
+                            className={`pop-in flex min-h-28 flex-col justify-between rounded-3xl border-4 p-5 text-left transition ${
+                              active
+                                ? "border-lime bg-lime text-ink"
+                                : "border-white/15 text-white hover:border-white/40"
+                            }`}
+                          >
+                            <span className="font-display text-3xl uppercase leading-none tracking-wide md:text-4xl">
+                              {g.label}
+                            </span>
+                            <span
+                              className={`mt-2 text-sm ${
+                                active ? "text-ink/75" : "text-white/55"
+                              }`}
+                            >
+                              {readyCount} ready
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* STEP 2: ARTISTS */}
+        {step === 2 && (
+          <section className="mt-10 flex-1">
+            <button
+              type="button"
+              onClick={() => setStep(1)}
+              className="mb-4 font-display text-2xl text-white/55 transition hover:text-white"
+            >
+              ← BACK
+            </button>
+            <h1 className="font-display text-[44px] uppercase leading-[0.9] md:text-[clamp(56px,8vw,120px)]">
+              WHO&apos;S ON THE GUEST LIST?
+            </h1>
+
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-4">
+              <p className="text-lg text-white/70 md:text-2xl">
+                Optional. Pick the artists you love: most of the set will be
+                theirs.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedArtists([]);
+                  setStep(shaadi ? 4 : 3);
+                }}
+                className="rounded-full border-2 border-lime/70 bg-lime/10 px-5 py-2 font-display text-xl tracking-wide text-lime transition hover:bg-lime/20"
+              >
+                SKIP · SURPRISE ME →
+              </button>
+            </div>
+
+            <div className="mt-6">
+              <input
+                value={artistQuery}
+                onChange={(e) => setArtistQuery(e.target.value)}
+                placeholder="Find any artist"
+                className="w-full rounded-2xl border-2 border-white/20 bg-transparent px-5 py-3 text-lg text-white placeholder:text-white/35 focus:border-lime focus:outline-none md:max-w-md"
+              />
+            </div>
+
+            <div className="mt-6 flex flex-wrap gap-2 md:gap-3">
+              {visibleArtists.map((artist) => {
+                const active = selectedArtists.includes(artist);
+                return (
+                  <button
+                    key={artist}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => toggleArtist(artist)}
+                    className={`rounded-full border-2 px-5 py-2 font-display text-xl uppercase tracking-wide transition md:text-2xl ${
+                      active
+                        ? "border-lime bg-lime text-ink"
+                        : "border-white/20 text-white/85 hover:border-lime/70"
+                    }`}
+                  >
+                    {artist}
+                  </button>
+                );
+              })}
+            </div>
+
+            {!artistQuery.trim() && allArtists.length > 28 && (
+              <button
+                type="button"
+                onClick={() => setShowAllArtists((v) => !v)}
+                className="mt-6 rounded-full border-2 border-white/20 px-5 py-2 text-base text-white/65 transition hover:border-white/50 hover:text-white"
+              >
+                {showAllArtists
+                  ? "Show fewer artists"
+                  : `Show all ${allArtists.length} artists`}
+              </button>
+            )}
+          </section>
+        )}
+
+        {/* STEP 3: NIGHT ENERGY */}
+        {step === 3 && (
+          <section className="mt-10 flex-1">
+            <button
+              type="button"
+              onClick={() => setStep(2)}
+              className="mb-4 font-display text-2xl text-white/55 transition hover:text-white"
+            >
+              ← BACK
+            </button>
+            <h1 className="font-display text-[44px] uppercase leading-[0.9] md:text-[clamp(56px,8vw,120px)]">
+              WHERE IN THE NIGHT ARE WE?
+            </h1>
+
+            <div className="mt-8 grid gap-4 md:grid-cols-2">
+              {ENERGY_CARDS.map((card, idx) => {
+                const active = energy === card.id;
+                return (
+                  <button
+                    key={card.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => {
+                      setEnergy(card.id);
+                      setStep(4);
+                    }}
+                    style={{ "--i": idx } as React.CSSProperties}
+                    className={`pop-in flex min-h-36 flex-col justify-between rounded-3xl border-4 p-6 text-left transition md:min-h-[clamp(160px,28vh,300px)] md:p-8 ${
+                      active
+                        ? "border-lime bg-lime text-ink"
+                        : "border-white/15 text-white hover:border-lime"
+                    }`}
+                  >
+                    <span className="font-display text-4xl uppercase leading-none tracking-wide md:text-6xl">
+                      {card.title}
+                    </span>
+                    <span
+                      className={`mt-3 text-lg md:text-xl ${
+                        active ? "text-ink/80" : "text-white/60"
+                      }`}
+                    >
+                      {card.sub}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* STEP 4: CROWD SIZE */}
+        {step === 4 && (
+          <section className="mt-10 flex-1">
+            <button
+              type="button"
+              onClick={() => setStep(shaadi ? 2 : 3)}
+              className="mb-4 font-display text-2xl text-white/55 transition hover:text-white"
+            >
+              ← BACK
+            </button>
+            <h1 className="font-display text-[44px] uppercase leading-[0.9] md:text-[clamp(56px,8vw,120px)]">
+              HOW MANY PEOPLE?
+            </h1>
+
+            <div className="mt-8 grid gap-4 md:grid-cols-3">
+              {CROWD_CARDS.map((card, idx) => {
+                const active = crowd === card.id;
+                return (
+                  <button
+                    key={card.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => {
+                      setCrowd(card.id);
+                      buildAndOpenQueue(energy, card.id);
+                    }}
+                    style={{ "--i": idx } as React.CSSProperties}
+                    className={`pop-in flex min-h-36 flex-col justify-between rounded-3xl border-4 p-6 text-left transition md:min-h-[clamp(180px,32vh,320px)] md:p-8 ${
+                      active
+                        ? "border-lime bg-lime text-ink"
+                        : "border-white/15 text-white hover:border-lime"
+                    }`}
+                  >
+                    <span className="font-display text-5xl uppercase leading-none tracking-wide md:text-7xl">
+                      {card.title}
+                    </span>
+                    <span
+                      className={`mt-3 text-lg md:text-xl ${
+                        active ? "text-ink/80" : "text-white/60"
+                      }`}
+                    >
+                      {card.sub}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* Footer on Step 0 */}
+        {step === 0 && (
+          <footer className="mt-16 border-t-2 border-white/10 pt-8 text-sm text-white/45 md:text-base">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <span>Plays through YouTube</span>
+              <span>·</span>
+              <Link href="/songs" className="transition hover:text-lime">
+                Song lists
+              </Link>
+              <span>·</span>
+              <Link href="/tune" className="transition hover:text-lime">
+                Tune hooks
+              </Link>
+              <span>·</span>
+              <Link href="/privacy" className="transition hover:text-lime">
+                Privacy
+              </Link>
+              <span>·</span>
+              <Link href="/terms" className="transition hover:text-lime">
+                Terms
+              </Link>
+              <span>·</span>
+              <Link href="/refunds" className="transition hover:text-lime">
+                Payments
+              </Link>
+              <span>·</span>
+              <Link href="/contact" className="transition hover:text-lime">
+                Contact
+              </Link>
+            </div>
+
+            <div className="mt-3 flex flex-wrap items-center gap-3 text-white/55">
+              <span>Made by {BRAND.creatorName}</span>
+              <span>·</span>
+              <a
+                href={BRAND.instagramUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 text-white/75 transition hover:text-lime"
+              >
+                <InstagramSvg className="h-4 w-4" />
+                <span>{BRAND.creatorHandle}</span>
+              </a>
+              <span>·</span>
+              <a
+                href={`mailto:${BRAND.email}`}
+                className="text-white/75 transition hover:text-lime"
+              >
+                {BRAND.email}
+              </a>
+            </div>
+          </footer>
+        )}
+      </main>
+
+      {/* Fixed Bottom NEXT Button on Steps 0, 1, 2 */}
+      {(step === 0 || step === 1 || step === 2) && (
+        <div
+          className="fixed inset-x-0 bottom-0 z-20 flex justify-end px-6 pb-6 pt-10 md:px-10 md:pb-8"
+          style={{
+            background:
+              "linear-gradient(to top, var(--naux-shade) 68%, transparent)",
+          }}
+        >
+          <button
+            type="button"
+            disabled={step === 0 && selectedLangs.length === 0}
+            onClick={() => {
+              if (step === 0) setStep(1);
+              else if (step === 1) setStep(2);
+              else if (step === 2) setStep(shaadi ? 4 : 3);
+            }}
+            className="h-20 w-full rounded-3xl bg-lime font-display text-4xl tracking-wide text-ink transition hover:scale-[1.01] active:scale-[0.99] disabled:bg-[var(--naux-off)] disabled:text-ink/70 md:h-24 md:w-auto md:px-14 md:text-5xl"
+          >
+            NEXT →
+          </button>
+        </div>
+      )}
+
+      {/* Saved Sets Modal */}
+      {savedDrawerOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-ink/70 backdrop-blur-sm md:items-center md:p-6"
+          onClick={() => setSavedDrawerOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[85dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-[28px] border-2 border-white/15 bg-ink md:rounded-[28px]"
+          >
+            <div className="flex items-center justify-between px-6 pt-5 md:px-8">
+              <p className="font-display text-3xl uppercase tracking-wide md:text-4xl">
+                SAVED SETS
+              </p>
+              <button
+                type="button"
+                onClick={() => setSavedDrawerOpen(false)}
+                aria-label="Close saved sets"
+                className="flex h-11 w-11 items-center justify-center rounded-full border-2 border-white/25 text-xl text-white/70 hover:border-lime hover:text-lime"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="naux-scroll mt-4 min-h-0 flex-1 overflow-y-auto px-6 pb-6 md:px-8">
+              {savedSets.length === 0 ? (
+                <p className="py-8 text-lg text-white/55">
+                  No saved sets yet. Play a set and choose YES when asked to
+                  save it.
+                </p>
+              ) : (
+                <ul className="space-y-3">
+                  {savedSets.map((s) => (
+                    <li
+                      key={s.id}
+                      className="flex items-center justify-between gap-4 rounded-2xl border-2 border-white/15 p-4 transition hover:border-lime/70"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleLoadSavedSet(s)}
+                        className="min-w-0 flex-1 text-left"
+                      >
+                        <p className="truncate font-display text-2xl uppercase text-white">
+                          {s.name}
+                        </p>
+                        <p className="mt-1 text-sm text-white/55">
+                          {s.songIds.length} songs ·{" "}
+                          {new Date(s.createdAt).toLocaleDateString()}
+                        </p>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => deleteSavedSet(s.id)}
+                        aria-label={`Delete ${s.name}`}
+                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/20 text-white/60 hover:border-lime hover:text-lime"
+                      >
+                        ✕
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
