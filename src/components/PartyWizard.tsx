@@ -60,7 +60,23 @@ export interface PartyWizardProps {
   initialShaadi?: string | null;
 }
 
-function buildInitialPreset(props: PartyWizardProps) {
+function subscribeUrlSearch(listener: () => void) {
+  if (typeof window === "undefined") return () => {};
+  window.addEventListener("popstate", listener);
+  return () => window.removeEventListener("popstate", listener);
+}
+
+function getUrlSearchSnapshot() {
+  return typeof window === "undefined" ? "" : window.location.search;
+}
+
+function buildInitialPresetFromSearch(search: string) {
+  const params = new URLSearchParams(search);
+  const initialSetSlug = params.get("set");
+  const initialLang = params.get("lang");
+  const initialKind = params.get("kind");
+  const initialShaadi = params.get("shaadi");
+
   let screen: ScreenMode = "wizard";
   let shaadi = false;
   let occasion: ShaadiOccasionId | null = null;
@@ -69,8 +85,8 @@ function buildInitialPreset(props: PartyWizardProps) {
   let genresByLang: Partial<Record<LanguageId, GenreId[]>> = {};
   let queue: Song[] = [];
 
-  if (props.initialShaadi) {
-    const occ = SHAADI_OCCASIONS.find((o) => o.id === props.initialShaadi);
+  if (initialShaadi) {
+    const occ = SHAADI_OCCASIONS.find((o) => o.id === initialShaadi);
     if (occ) {
       shaadi = true;
       occasion = occ.id;
@@ -80,8 +96,8 @@ function buildInitialPreset(props: PartyWizardProps) {
     }
   }
 
-  if (props.initialSetSlug) {
-    const playlist = PLAYLISTS.find((p) => p.slug === props.initialSetSlug);
+  if (initialSetSlug) {
+    const playlist = PLAYLISTS.find((p) => p.slug === initialSetSlug);
     if (playlist) {
       if (playlist.language) selectedLangs = [playlist.language];
       if (playlist.language && playlist.genre) {
@@ -93,9 +109,9 @@ function buildInitialPreset(props: PartyWizardProps) {
     }
   }
 
-  if (props.initialLang) {
-    const langId = props.initialLang as LanguageId;
-    const kindId = props.initialKind as GenreId | null;
+  if (initialLang) {
+    const langId = initialLang as LanguageId;
+    const kindId = initialKind as GenreId | null;
     selectedLangs = [langId];
     genresByLang = kindId ? { [langId]: [kindId] } : {};
     queue = generateSetlist({
@@ -111,33 +127,82 @@ function buildInitialPreset(props: PartyWizardProps) {
   return { screen, shaadi, occasion, energy, selectedLangs, genresByLang, queue };
 }
 
-export function PartyWizard(props: PartyWizardProps) {
-  const initial = useMemo(() => buildInitialPreset(props), [props]);
+export function PartyWizard() {
+  const urlSearch = useSyncExternalStore(
+    subscribeUrlSearch,
+    getUrlSearchSnapshot,
+    () => ""
+  );
+  const initial = useMemo(
+    () => buildInitialPresetFromSearch(urlSearch),
+    [urlSearch]
+  );
 
-  const [screen, setScreen] = useState<ScreenMode>(initial.screen);
+  const [screenOverride, setScreenOverride] = useState<ScreenMode | null>(null);
   // Steps: -1 = Shaadi Occasion, 0 = Languages, 1 = Vibes, 2 = Artists, 3 = Energy, 4 = Crowd
   const [step, setStep] = useState<number>(0);
 
-  const [shaadi, setShaadi] = useState(initial.shaadi);
-  const [occasion, setOccasion] = useState<ShaadiOccasionId | null>(
-    initial.occasion
-  );
+  const [shaadiOverride, setShaadiOverride] = useState<boolean | null>(null);
+  const [occasionOverride, setOccasionOverride] =
+    useState<ShaadiOccasionId | null | undefined>(undefined);
   const [burstKey, setBurstKey] = useState(0);
 
-  const [selectedLangs, setSelectedLangs] = useState<LanguageId[]>(
-    initial.selectedLangs
-  );
-  const [genresByLang, setGenresByLang] = useState<
-    Partial<Record<LanguageId, GenreId[]>>
-  >(initial.genresByLang);
+  const [selectedLangsOverride, setSelectedLangsOverride] = useState<
+    LanguageId[] | null
+  >(null);
+  const [genresByLangOverride, setGenresByLangOverride] = useState<
+    Partial<Record<LanguageId, GenreId[]>> | null
+  >(null);
   const [selectedArtists, setSelectedArtists] = useState<string[]>([]);
   const [artistQuery, setArtistQuery] = useState("");
   const [showAllArtists, setShowAllArtists] = useState(false);
 
-  const [energy, setEnergy] = useState<NightEnergy>(initial.energy);
+  const [energyOverride, setEnergyOverride] = useState<NightEnergy | null>(
+    null
+  );
   const [crowd, setCrowd] = useState<CrowdSize>("medium");
 
-  const [queue, setQueue] = useState<Song[]>(initial.queue);
+  const [queueOverride, setQueueOverride] = useState<Song[] | null>(null);
+
+  const screen = screenOverride ?? initial.screen;
+  const shaadi = shaadiOverride ?? initial.shaadi;
+  const occasion =
+    occasionOverride !== undefined ? occasionOverride : initial.occasion;
+  const selectedLangs = selectedLangsOverride ?? initial.selectedLangs;
+  const genresByLang = genresByLangOverride ?? initial.genresByLang;
+  const energy = energyOverride ?? initial.energy;
+  const queue = queueOverride ?? initial.queue;
+
+  const setScreen = setScreenOverride;
+  const setShaadi = setShaadiOverride;
+  const setOccasion = setOccasionOverride;
+  const setSelectedLangs = (
+    updater: LanguageId[] | ((prev: LanguageId[]) => LanguageId[])
+  ) => {
+    setSelectedLangsOverride((prev) => {
+      const base = prev ?? initial.selectedLangs;
+      return typeof updater === "function" ? updater(base) : updater;
+    });
+  };
+  const setGenresByLang = (
+    updater:
+      | Partial<Record<LanguageId, GenreId[]>>
+      | ((
+          prev: Partial<Record<LanguageId, GenreId[]>>
+        ) => Partial<Record<LanguageId, GenreId[]>>)
+  ) => {
+    setGenresByLangOverride((prev) => {
+      const base = prev ?? initial.genresByLang;
+      return typeof updater === "function" ? updater(base) : updater;
+    });
+  };
+  const setEnergy = setEnergyOverride;
+  const setQueue = (updater: Song[] | ((prev: Song[]) => Song[])) => {
+    setQueueOverride((prev) => {
+      const base = prev ?? initial.queue;
+      return typeof updater === "function" ? updater(base) : updater;
+    });
+  };
   const [playedHistory, setPlayedHistory] = useState<Song[]>([]);
   const [savedDrawerOpen, setSavedDrawerOpen] = useState(false);
   const [setSavedBanner, setSetSavedBanner] = useState(false);
@@ -202,13 +267,17 @@ export function PartyWizard(props: PartyWizardProps) {
   }, [shaadi, step]);
 
   const resetHome = () => {
-    setScreen("wizard");
+    if (typeof window !== "undefined" && window.location.search) {
+      window.history.replaceState({}, "", window.location.pathname);
+    }
+    setScreenOverride("wizard");
     setStep(0);
-    setShaadi(false);
-    setOccasion(null);
+    setShaadiOverride(false);
+    setOccasionOverride(null);
     setBurstKey(0);
-    setSelectedLangs([]);
-    setGenresByLang({});
+    setSelectedLangsOverride([]);
+    setGenresByLangOverride({});
+    setQueueOverride([]);
     setSelectedArtists([]);
     setArtistQuery("");
     setShowAllArtists(false);
