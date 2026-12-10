@@ -97,6 +97,31 @@ export const LANGUAGES: LanguageOption[] = [
       { id: "edm", label: "EDM" },
     ],
   },
+  {
+    id: "rajasthani",
+    label: "Rajasthani",
+    genres: [
+      { id: "dance", label: "Dance" },
+      { id: "wedding", label: "Wedding" },
+      { id: "party", label: "Party" },
+    ],
+  },
+  {
+    id: "kannada",
+    label: "Kannada",
+    genres: [
+      { id: "dance", label: "Dance" },
+      { id: "party", label: "Party" },
+    ],
+  },
+  {
+    id: "malayalam",
+    label: "Malayalam",
+    genres: [
+      { id: "dance", label: "Dance" },
+      { id: "party", label: "Party" },
+    ],
+  },
 ];
 
 export const SHAADI_OCCASIONS: ShaadiOccasion[] = [
@@ -1009,6 +1034,24 @@ export const PLAYLISTS: PlaylistCollection[] = [
     subtitle: "After-hours drops and festival anthems.",
     language: "english",
     genre: "edm",
+  },
+  {
+    slug: "rajasthani-dance",
+    title: "Rajasthani DJ & Folk Songs",
+    subtitle: "Ghoomar, wedding beats, and Marwari DJ hits.",
+    language: "rajasthani",
+  },
+  {
+    slug: "kannada-dance",
+    title: "Kannada Party Songs",
+    subtitle: "Sandalwood mass tracks and dancefloor bangers.",
+    language: "kannada",
+  },
+  {
+    slug: "malayalam-dance",
+    title: "Malayalam Party Songs",
+    subtitle: "Mollywood viral beats and festive crowd pleasers.",
+    language: "malayalam",
   },
 ];
 

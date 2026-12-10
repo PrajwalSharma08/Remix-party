@@ -7,7 +7,10 @@ export type LanguageId =
   | "tamil"
   | "telugu"
   | "gujarati"
-  | "english";
+  | "english"
+  | "rajasthani"
+  | "kannada"
+  | "malayalam";
 
 export type GenreId =
   | "dance"

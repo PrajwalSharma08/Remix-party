@@ -1,5 +1,5 @@
 {
-  "totalSongs": 6253,
+  "totalSongs": 7753,
   "countsByLang": {
     "hindi": 2220,
     "punjabi": 1560,
@@ -9,7 +9,10 @@
     "haryanvi": 360,
     "telugu": 330,
     "marathi": 250,
-    "gujarati": 128
+    "gujarati": 128,
+    "rajasthani": 500,
+    "kannada": 500,
+    "malayalam": 500
   },
   "countsByLangGenre": {
     "hindi": {
@@ -54,24 +57,41 @@
     "gujarati": {
       "dance": 128,
       "wedding": 127
+    },
+    "rajasthani": {
+      "dance": 500,
+      "wedding": 500,
+      "party": 66
+    },
+    "kannada": {
+      "dance": 404,
+      "party": 500
+    },
+    "malayalam": {
+      "dance": 265,
+      "party": 500
     }
   },
   "topArtists": [
     "T-Series",
     "Rabbit Mix Master",
     "Arijit Singh",
+    "Bittu Rana Chittorgarh",
     "Diljit Dosanjh",
     "Noman Dancer",
     "Sufi Rehan",
     "T-Series Apna Punjab",
     "Super dj dance 75",
+    "DJ YASH RESHWAL",
     "Pritam",
     "Sonu Nigam",
     "DJ KING NANGAL CHOUDHARY",
     "Shubh",
     "DJ Remix Chanda",
+    "Release",
     "Nav Haryanvi",
     "DJ Mari Bhai",
+    "Hyper Brazil Mix",
     "DIVINE",
     "Sidhu Moose Wala",
     "KR$NA",
@@ -83,7 +103,6 @@
     "Badshah",
     "Himesh Reshammiya",
     "White Hill Dhaakad",
-    "Release",
     "MC STAN",
     "Pawan Singh",
     "AP Dhillon",
@@ -106,6 +125,7 @@
     "NS Production",
     "Sahiyar Club Rajkot",
     "Neha Kakkar",
+    "Shankar Mahadevan",
     "Alka Yagnik",
     "Shankar Ehsaan Loy",
     "Mxrci",
@@ -114,19 +134,21 @@
     "The Weeknd",
     "Khesari Lal Yadav",
     "Yo Yo Honey Singh",
+    "Anirudh Ravichander",
     "DJ Chetas",
     "DJ FRENZY",
     "Calvin Harris",
     "Acoustic Loops Library",
-    "Shankar Mahadevan",
     "Sachin-Jigar",
     "Parmish Verma",
     "Guru Randhawa",
     "Daler Mehndi",
-    "Anirudh Ravichander",
     "Travis Scott",
+    "Seema Mishra",
+    "Cinema Paattu",
     "Dhanda Nyoliwala",
     "Jassi Gill",
+    "Shreya Ghoshal",
     "GURU RANDHAWA",
     "Gurlez Akhtar",
     "DG Rash",
@@ -135,17 +157,11 @@
     "Metro Boomin",
     "Kygo",
     "Para Bhojpuri Bajao",
+    "Dj Lala On The Track",
+    "Kapil Jangir",
     "Aashiqui",
     "Rahat Fateh Ali Khan",
     "King",
-    "KSHMR",
-    "Thebombaychoir",
-    "AhmadTune_AI",
-    "Shreya Ghoshal",
-    "Shravan",
-    "Desi Crew",
-    "Playboi Carti",
-    "Tyler",
-    "The Creator"
+    "KSHMR"
   ]
 }

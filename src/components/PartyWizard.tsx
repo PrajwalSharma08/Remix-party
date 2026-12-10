@@ -834,10 +834,6 @@ export function PartyWizard() {
                 );
               })}
             </div>
-
-            <p className="mt-5 text-base text-white/40">
-              Coming soon: Rajasthani, Kannada, Malayalam.
-            </p>
           </section>
         )}
 
