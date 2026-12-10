@@ -965,60 +965,6 @@ export function PartyWizard() {
               />
             </div>
 
-            {customUrlOpen && (
-              <div className="mt-4 rounded-2xl border-2 border-white/15 bg-white/[0.03] p-4 sm:p-5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="font-display text-2xl uppercase tracking-wide text-lime">
-                    LOAD AD-FREE MP3 LINKS OR JSON / M3U PLAYLIST
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => setCustomUrlOpen(false)}
-                    className="text-sm text-white/50 hover:text-white"
-                  >
-                    Close ✕
-                  </button>
-                </div>
-                <p className="mt-1 text-sm text-white/65">
-                  Paste direct `.mp3`/`.m4a`/`.wav` URLs (one per line, or{" "}
-                  <span className="font-mono text-white/80">
-                    Song Title | https://.../song.mp3
-                  </span>
-                  ) or a hosted `.json` / `.m3u` playlist URL. You can also share{" "}
-                  <span className="font-mono text-white/80">
-                    ?playlist=https://.../party.json
-                  </span>{" "}
-                  directly.
-                </p>
-                <textarea
-                  rows={4}
-                  value={customUrlText}
-                  onChange={(e) => {
-                    setCustomUrlText(e.target.value);
-                    if (customUrlError) setCustomUrlError(null);
-                  }}
-                  placeholder={`https://example.com/party-playlist.json\nor\nTauba Tauba | https://cdn.example.com/tauba-tauba.mp3`}
-                  className="mt-3 w-full rounded-2xl border-2 border-white/20 bg-ink px-4 py-3 font-mono text-sm text-white placeholder:text-white/30 focus:border-lime focus:outline-none"
-                />
-                {customUrlError && (
-                  <p className="mt-2 text-sm text-amber-300">{customUrlError}</p>
-                )}
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-                  <span className="text-xs text-white/45">
-                    0 ads on every phone &amp; laptop · Full 3-Band EQ enabled
-                  </span>
-                  <button
-                    type="button"
-                    disabled={customUrlLoading}
-                    onClick={() => void handleLoadCustomAudioUrls()}
-                    className="rounded-2xl bg-emerald-400 px-6 py-2.5 font-display text-xl tracking-wide text-ink transition hover:opacity-90 disabled:opacity-45"
-                  >
-                    {customUrlLoading ? "LOADING…" : "LOAD AD-FREE SET →"}
-                  </button>
-                </div>
-              </div>
-            )}
-
             {sourceMode === "audius" ? (
               <p className="mt-3 text-sm text-emerald-300/90">
                 ⚡ Ad-Free DJ Mode (Default): streams full-length remixes, mashups
@@ -1401,6 +1347,70 @@ export function PartyWizard() {
           >
             NEXT →
           </button>
+        </div>
+      )}
+
+      {/* MP3 / Playlist URL Importer Modal */}
+      {customUrlOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-ink/75 backdrop-blur-sm md:items-center md:p-6"
+          onClick={() => setCustomUrlOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[88dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-[28px] border-2 border-white/15 bg-ink p-6 md:rounded-[28px] md:p-8"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <p className="font-display text-2xl uppercase tracking-wide text-lime md:text-3xl">
+                LOAD AD-FREE MP3 LINKS OR JSON / M3U PLAYLIST
+              </p>
+              <button
+                type="button"
+                aria-label="Close MP3 URL modal"
+                onClick={() => setCustomUrlOpen(false)}
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border-2 border-white/25 text-xl text-white/70 hover:border-lime hover:text-lime"
+              >
+                ✕
+              </button>
+            </div>
+            <p className="mt-2 text-sm text-white/65">
+              Paste direct `.mp3`/`.m4a`/`.wav` URLs (one per line, or{" "}
+              <span className="font-mono text-white/80">
+                Song Title | https://.../song.mp3
+              </span>
+              ) or a hosted `.json` / `.m3u` playlist URL. You can also share{" "}
+              <span className="font-mono text-white/80">
+                ?playlist=https://.../party.json
+              </span>{" "}
+              directly.
+            </p>
+            <textarea
+              rows={5}
+              value={customUrlText}
+              onChange={(e) => {
+                setCustomUrlText(e.target.value);
+                if (customUrlError) setCustomUrlError(null);
+              }}
+              placeholder={`https://example.com/party-playlist.json\nor\nTauba Tauba | https://cdn.example.com/tauba-tauba.mp3`}
+              className="mt-4 w-full rounded-2xl border-2 border-white/20 bg-white/[0.03] px-4 py-3 font-mono text-sm text-white placeholder:text-white/30 focus:border-lime focus:outline-none"
+            />
+            {customUrlError && (
+              <p className="mt-2 text-sm text-amber-300">{customUrlError}</p>
+            )}
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+              <span className="text-xs text-white/45">
+                0 ads on every phone &amp; laptop · Full 3-Band EQ enabled
+              </span>
+              <button
+                type="button"
+                disabled={customUrlLoading}
+                onClick={() => void handleLoadCustomAudioUrls()}
+                className="rounded-2xl bg-emerald-400 px-6 py-3 font-display text-2xl tracking-wide text-ink transition hover:opacity-90 disabled:opacity-45"
+              >
+                {customUrlLoading ? "LOADING…" : "LOAD AD-FREE SET →"}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
