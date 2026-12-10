@@ -4,6 +4,8 @@ import React from "react";
 
 interface JogWheelProps {
   youtubeId: string;
+  artworkUrl?: string;
+  source?: "youtube" | "audius" | "local";
   title: string;
   isLive: boolean;
   isPlaying: boolean;
@@ -14,6 +16,8 @@ interface JogWheelProps {
 
 export function JogWheel({
   youtubeId,
+  artworkUrl,
+  source,
   title,
   isLive,
   isPlaying,
@@ -27,7 +31,14 @@ export function JogWheel({
   const dashOffset = circumference * (1 - clamped);
   const accentColor =
     deckSide === "A" ? "var(--color-lime, #00e5ff)" : "var(--deck-b, #ff9f1c)";
-  const hasYtThumb = youtubeId && !youtubeId.startsWith("local-");
+
+  const thumbUrl =
+    artworkUrl ??
+    (youtubeId &&
+    !youtubeId.startsWith("local-") &&
+    !youtubeId.startsWith("audius-")
+      ? `https://i.ytimg.com/vi/${youtubeId}/hqdefault.jpg`
+      : null);
 
   return (
     <button
@@ -79,28 +90,25 @@ export function JogWheel({
             "repeating-radial-gradient(circle at center, #0d111a 0px, #0d111a 3px, #161c2a 4px, #0b0e15 6px)",
         }}
       >
-        {/* Platter Rotation Marker Line */}
         <span
           aria-hidden="true"
           className="absolute top-1.5 h-2.5 w-1 rounded-full"
           style={{ backgroundColor: accentColor }}
         />
 
-        {/* Center Artwork / Label */}
         <div className="relative h-10 w-10 overflow-hidden rounded-full border-2 border-white/25 bg-[#06080d] sm:h-12 sm:w-12">
-          {hasYtThumb ? (
+          {thumbUrl ? (
             /* eslint-disable-next-line @next/next/no-img-element */
             <img
-              src={`https://i.ytimg.com/vi/${youtubeId}/hqdefault.jpg`}
+              src={thumbUrl}
               alt=""
               className="h-full w-full object-cover opacity-90"
             />
           ) : (
             <div className="flex h-full w-full items-center justify-center font-display text-xs text-white/75">
-              MP3
+              {source === "audius" ? "DJ" : "MP3"}
             </div>
           )}
-          {/* Center Spindle */}
           <span className="absolute left-1/2 top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/40 bg-[#06080d]" />
         </div>
       </div>

@@ -1,6 +1,12 @@
 "use client";
 
-import React, { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import React, {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import Link from "next/link";
 import { CloseSvg, InstagramSvg, MarigoldSvg } from "@/components/Icons";
 import { LiveDjPlayer } from "@/components/LiveDjPlayer";
@@ -16,6 +22,7 @@ import {
   SONGS,
   getSongsForPlaylist,
 } from "@/data/songs";
+import { buildAudiusPartySet } from "@/lib/audius";
 import {
   getCachedCatalogSongs,
   loadAllCatalogs,
@@ -214,6 +221,8 @@ export function PartyWizard() {
   const [setSavedBanner, setSetSavedBanner] = useState(false);
   const [loadedCatalogSongs, setLoadedCatalogSongs] = useState<Song[]>([]);
   const [loadingQueue, setLoadingQueue] = useState(false);
+  const [sourceMode, setSourceMode] = useState<"youtube" | "audius">("youtube");
+  const bulkFileRef = useRef<HTMLInputElement | null>(null);
 
   // Hydrate full catalog when deep-linked from /songs/[slug]
   useEffect(() => {
@@ -361,6 +370,7 @@ export function PartyWizard() {
     setSelectedArtists([]);
     setArtistQuery("");
     setShowAllArtists(false);
+    setSourceMode("youtube");
   };
 
   const toggleLanguage = (id: LanguageId) => {
@@ -394,10 +404,21 @@ export function PartyWizard() {
     setLoadingQueue(true);
     const langsToFetch: LanguageId[] =
       selectedLangs.length > 0 ? selectedLangs : ["hindi"];
+    const hooks = getTunedHooks();
+
+    if (sourceMode === "audius") {
+      const audiusSet = await buildAudiusPartySet(langsToFetch);
+      if (audiusSet.length > 0) {
+        setQueue(audiusSet.map((s) => applyHookOverride(s, hooks)));
+        setLoadingQueue(false);
+        setScreen("queue");
+        return;
+      }
+    }
+
     const catalogSongs = await loadLanguagesCatalog(langsToFetch);
     setLoadedCatalogSongs(catalogSongs);
 
-    const hooks = getTunedHooks();
     const customs = getCustomSongs();
     const generated = generateSetlist({
       languages: langsToFetch,
@@ -412,6 +433,34 @@ export function PartyWizard() {
     setQueue(generated);
     setLoadingQueue(false);
     setScreen("queue");
+  };
+
+  const handleBulkLocalFiles = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    if (files.length === 0) return;
+
+    const localSongs: Song[] = files.slice(0, 60).map((file, idx) => {
+      const url = URL.createObjectURL(file);
+      const cleanName = file.name.replace(/\.[^.]+$/, "").slice(0, 58);
+      return {
+        id: `local-${Date.now()}-${idx}`,
+        youtubeId: `local-${Date.now()}-${idx}`,
+        title: cleanName || `Local Track ${idx + 1}`,
+        artist: "Local Audio · Ad-Free",
+        language: "hindi",
+        genres: ["dance"],
+        energy: 9,
+        durationSec: 210,
+        hookStart: 20,
+        hookEnd: 82,
+        localAudioUrl: url,
+        source: "local",
+      };
+    });
+
+    setQueue(localSongs);
+    setScreen("queue");
+    e.target.value = "";
   };
 
   const handleSelectShaadiOccasion = (occId: ShaadiOccasionId) => {
@@ -802,6 +851,56 @@ export function PartyWizard() {
                 </button>
               )}
             </div>
+
+            <div className="mt-6 flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                aria-pressed={sourceMode === "youtube"}
+                onClick={() => setSourceMode("youtube")}
+                className={`rounded-full border-2 px-4 py-1.5 font-display text-lg tracking-wide transition ${
+                  sourceMode === "youtube"
+                    ? "border-lime bg-lime text-ink"
+                    : "border-white/20 text-white/75 hover:border-white/45"
+                }`}
+              >
+                ▶ YOUTUBE ({CATALOG_META.totalSongs} ORIGINALS)
+              </button>
+              <button
+                type="button"
+                aria-pressed={sourceMode === "audius"}
+                onClick={() => setSourceMode("audius")}
+                className={`rounded-full border-2 px-4 py-1.5 font-display text-lg tracking-wide transition ${
+                  sourceMode === "audius"
+                    ? "border-emerald-400 bg-emerald-400 text-ink"
+                    : "border-emerald-400/50 bg-emerald-400/10 text-emerald-300 hover:bg-emerald-400/20"
+                }`}
+              >
+                ⚡ AD-FREE STREAMING (0 ADS)
+              </button>
+              <button
+                type="button"
+                onClick={() => bulkFileRef.current?.click()}
+                className="rounded-full border-2 border-white/25 bg-white/5 px-4 py-1.5 font-display text-lg tracking-wide text-white/85 transition hover:border-lime hover:text-lime"
+              >
+                📁 LOCAL MP3s (0 ADS)
+              </button>
+              <input
+                ref={bulkFileRef}
+                type="file"
+                accept="audio/*"
+                multiple
+                className="hidden"
+                onChange={handleBulkLocalFiles}
+              />
+            </div>
+
+            {sourceMode === "audius" && (
+              <p className="mt-3 text-sm text-emerald-300/90">
+                ⚡ Ad-Free DJ Mode active: streams full-length remixes, mashups
+                &amp; EDM directly via Audius with zero ads on any phone or
+                laptop + live 3-Band EQ.
+              </p>
+            )}
 
             <div className="mt-8 grid gap-4 sm:grid-cols-2">
               {LANGUAGES.map((lang, idx) => {

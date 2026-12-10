@@ -48,6 +48,9 @@ export interface Song {
   hookStart: number; // seconds
   hookEnd: number; // seconds
   localAudioUrl?: string;
+  streamUrl?: string;
+  artworkUrl?: string;
+  source?: "youtube" | "audius" | "local";
 }
 
 export interface LanguageOption {
