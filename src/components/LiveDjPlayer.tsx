@@ -60,6 +60,7 @@ interface WebAudioNodes {
   mid: BiquadFilterNode;
   high: BiquadFilterNode;
   lpFilter: BiquadFilterNode;
+  gainNode: GainNode;
   analyser: AnalyserNode;
 }
 
@@ -164,8 +165,12 @@ export function LiveDjPlayer({
   const isTransitioningRef = useRef(false);
   const standbyStartedRef = useRef(false);
   const vuPhaseRef = useRef(0);
+  const glideIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const tokenARef = useRef(0);
+  const tokenBRef = useRef(0);
 
   const queueRef = useRef(queue);
+  const playedSongsRef = useRef(playedSongs);
   const indexRef = useRef(currentIndex);
   const liveDeckRef = useRef(liveDeck);
   const playFullRef = useRef(playFull);
@@ -179,6 +184,9 @@ export function LiveDjPlayer({
   useEffect(() => {
     queueRef.current = queue;
   }, [queue]);
+  useEffect(() => {
+    playedSongsRef.current = playedSongs;
+  }, [playedSongs]);
   useEffect(() => {
     indexRef.current = currentIndex;
   }, [currentIndex]);
@@ -237,7 +245,10 @@ export function LiveDjPlayer({
         void ctx.resume();
       }
 
-      const wireElement = (el: HTMLAudioElement | null): WebAudioNodes | null => {
+      const wireElement = (
+        el: HTMLAudioElement | null,
+        initialLinearGain: number
+      ): WebAudioNodes | null => {
         if (!el || connectedAudioSetRef.current.has(el)) return null;
         connectedAudioSetRef.current.add(el);
         const source = ctx.createMediaElementSource(el);
@@ -262,6 +273,9 @@ export function LiveDjPlayer({
         lpFilter.frequency.value = mapFilterSliderToHz(eqRef.current.filter);
         lpFilter.Q.value = 1.2;
 
+        const gainNode = ctx.createGain();
+        gainNode.gain.value = Math.max(0, Math.min(1, initialLinearGain));
+
         const analyser = ctx.createAnalyser();
         analyser.fftSize = 64;
 
@@ -269,17 +283,25 @@ export function LiveDjPlayer({
         low.connect(mid);
         mid.connect(high);
         high.connect(lpFilter);
-        lpFilter.connect(analyser);
+        lpFilter.connect(gainNode);
+        gainNode.connect(analyser);
         analyser.connect(ctx.destination);
 
-        return { low, mid, high, lpFilter, analyser };
+        // Let gainNode control level uniformly (crucial on iOS Safari where el.volume is read-only)
+        el.volume = 1;
+
+        return { low, mid, high, lpFilter, gainNode, analyser };
       };
 
+      const cfRatio = Math.max(0, Math.min(1, crossfaderRef.current / 100));
+      const gA = (volARef.current / 100) * Math.cos(cfRatio * Math.PI * 0.5);
+      const gB = (volBRef.current / 100) * Math.sin(cfRatio * Math.PI * 0.5);
+
       if (!nodesARef.current && audioARef.current) {
-        nodesARef.current = wireElement(audioARef.current);
+        nodesARef.current = wireElement(audioARef.current, gA);
       }
       if (!nodesBRef.current && audioBRef.current) {
-        nodesBRef.current = wireElement(audioBRef.current);
+        nodesBRef.current = wireElement(audioBRef.current, gB);
       }
     } catch {
       // Fallback cleanly to standard HTML5 audio if AudioContext blocked
@@ -309,10 +331,14 @@ export function LiveDjPlayer({
       } catch {
         // ignore
       }
-      if (audioARef.current) {
+      if (nodesARef.current) {
+        nodesARef.current.gainNode.gain.value = Math.max(0, Math.min(1, gainA / 100));
+      } else if (audioARef.current) {
         audioARef.current.volume = Math.max(0, Math.min(1, gainA / 100));
       }
-      if (audioBRef.current) {
+      if (nodesBRef.current) {
+        nodesBRef.current.gainNode.gain.value = Math.max(0, Math.min(1, gainB / 100));
+      } else if (audioBRef.current) {
         audioBRef.current.volume = Math.max(0, Math.min(1, gainB / 100));
       }
     },
@@ -335,30 +361,57 @@ export function LiveDjPlayer({
           // ignore
         }
         if (audio) {
-          if (audio.src !== directSrc) {
-            audio.crossOrigin = "anonymous";
-            audio.src = directSrc;
-          }
-          const applySeekAndPlay = () => {
+          const token =
+            deck === "A" ? ++tokenARef.current : ++tokenBRef.current;
+          const needsSrcChange = audio.src !== directSrc;
+          const seekAndStart = () => {
+            const latestToken =
+              deck === "A" ? tokenARef.current : tokenBRef.current;
+            if (token !== latestToken) return;
             try {
-              if (Number.isFinite(audio.duration) && audio.duration > 5) {
-                audio.currentTime = Math.min(startAt, audio.duration - 2);
+              const dur = audio.duration;
+              if (Number.isFinite(dur) && dur > 5) {
+                const clampedStart = Math.min(startAt, Math.max(0, dur - 2));
+                if (Math.abs(audio.currentTime - clampedStart) > 1.5) {
+                  audio.currentTime = clampedStart;
+                }
+                if (deck === "A") setDurA(Math.round(dur));
+                else setDurB(Math.round(dur));
               } else {
                 audio.currentTime = startAt;
               }
             } catch {
-              // ignore seek pre-metadata
+              // ignore seek errors pre-metadata
             }
-            void audio.play().catch(() => setAutoplayNeeded(true));
+            void audio
+              .play()
+              .then(() => {
+                setTimeout(() => {
+                  if (
+                    audioCtxRef.current?.state === "suspended" &&
+                    !isPausedRef.current
+                  ) {
+                    setAutoplayNeeded(true);
+                  }
+                }, 180);
+              })
+              .catch(() => setAutoplayNeeded(true));
           };
-          if (audio.readyState >= 1) {
-            applySeekAndPlay();
+
+          if (needsSrcChange) {
+            audio.pause();
+            audio.crossOrigin = "anonymous";
+            audio.addEventListener("loadedmetadata", seekAndStart, {
+              once: true,
+            });
+            audio.src = directSrc;
+            audio.load();
+          } else if (audio.readyState >= 1) {
+            seekAndStart();
           } else {
-            audio.onloadedmetadata = () => {
-              applySeekAndPlay();
-              audio.onloadedmetadata = null;
-            };
-            void audio.play().catch(() => setAutoplayNeeded(true));
+            audio.addEventListener("loadedmetadata", seekAndStart, {
+              once: true,
+            });
           }
         }
         return;
@@ -409,9 +462,32 @@ export function LiveDjPlayer({
     if (directSrc) {
       const audio = deck === "A" ? audioARef.current : audioBRef.current;
       if (audio) {
-        audio.pause();
-        audio.crossOrigin = "anonymous";
-        audio.src = directSrc;
+        const token = deck === "A" ? ++tokenARef.current : ++tokenBRef.current;
+        const seekStandby = () => {
+          const latestToken =
+            deck === "A" ? tokenARef.current : tokenBRef.current;
+          if (token !== latestToken) return;
+          try {
+            const dur = audio.duration;
+            if (Number.isFinite(dur) && dur > 5) {
+              audio.currentTime = Math.min(song.hookStart, Math.max(0, dur - 2));
+              if (deck === "A") setDurA(Math.round(dur));
+              else setDurB(Math.round(dur));
+            }
+          } catch {
+            // ignore standby seek failure
+          }
+        };
+        if (audio.src !== directSrc) {
+          audio.pause();
+          audio.crossOrigin = "anonymous";
+          audio.addEventListener("loadedmetadata", seekStandby, { once: true });
+          audio.src = directSrc;
+          audio.load();
+        } else if (audio.readyState >= 1) {
+          audio.pause();
+          seekStandby();
+        }
       }
       return;
     }
@@ -438,10 +514,15 @@ export function LiveDjPlayer({
   }, []);
 
   const finishParty = useCallback(() => {
+    if (glideIntervalRef.current) {
+      clearInterval(glideIntervalRef.current);
+      glideIntervalRef.current = null;
+    }
+    isTransitioningRef.current = false;
     pauseDeck("A");
     pauseDeck("B");
-    onExitSet(playedSongs);
-  }, [onExitSet, pauseDeck, playedSongs]);
+    onExitSet(playedSongsRef.current);
+  }, [onExitSet, pauseDeck]);
 
   const advanceTrack = useCallback(
     (reason: string) => {
@@ -451,6 +532,11 @@ export function LiveDjPlayer({
       if (nextIdx >= q.length) {
         finishParty();
         return;
+      }
+
+      if (glideIntervalRef.current) {
+        clearInterval(glideIntervalRef.current);
+        glideIntervalRef.current = null;
       }
 
       isTransitioningRef.current = true;
@@ -492,7 +578,7 @@ export function LiveDjPlayer({
       const steps = 24;
       let stepCount = 0;
 
-      const glide = setInterval(() => {
+      glideIntervalRef.current = setInterval(() => {
         stepCount++;
         const p = stepCount / steps;
         const eased = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
@@ -502,7 +588,10 @@ export function LiveDjPlayer({
         applyVolumes(val, volARef.current, volBRef.current);
 
         if (stepCount >= steps) {
-          clearInterval(glide);
+          if (glideIntervalRef.current) {
+            clearInterval(glideIntervalRef.current);
+            glideIntervalRef.current = null;
+          }
           pauseDeck(outgoingDeck);
           const cueAfter = queueRef.current[nextIdx + 1] ?? null;
           if (cueAfter) {
@@ -697,6 +786,10 @@ export function LiveDjPlayer({
     return () => {
       cancelled = true;
       initYtDecksRef.current = null;
+      if (glideIntervalRef.current) {
+        clearInterval(glideIntervalRef.current);
+        glideIntervalRef.current = null;
+      }
       try {
         deckARef.current?.destroy();
         deckBRef.current?.destroy();
@@ -807,7 +900,11 @@ export function LiveDjPlayer({
           setDurB(d);
         }
 
-        if (loopHookRef.current && t >= song.hookEnd) {
+        const effectiveHookEnd = Math.min(
+          song.hookEnd,
+          Math.max(song.hookStart + 8, d - 2)
+        );
+        if (loopHookRef.current && t >= effectiveHookEnd) {
           if (isDirect) {
             const audio =
               activeDeck === "A" ? audioARef.current : audioBRef.current;
@@ -816,8 +913,8 @@ export function LiveDjPlayer({
             const yt = activeDeck === "A" ? deckARef.current : deckBRef.current;
             yt?.seekTo(song.hookStart, true);
           }
-        } else if (!playFullRef.current && t >= song.hookEnd) {
-          advanceTrack(`Cut at ${formatTime(song.hookEnd)}`);
+        } else if (!playFullRef.current && t >= effectiveHookEnd) {
+          advanceTrack(`Cut at ${formatTime(effectiveHookEnd)}`);
         }
       }
     }, 260);
@@ -1085,6 +1182,24 @@ export function LiveDjPlayer({
     setRequestedQuery(trimmed);
   };
 
+  const handleAudioError = (deckSide: "A" | "B") => {
+    const isLive = liveDeckRef.current === deckSide;
+    const targetIdx = isLive ? indexRef.current : indexRef.current + 1;
+    const track = queueRef.current[targetIdx] ?? null;
+    if (!getDirectAudioSrc(track)) return;
+
+    if (isLive) {
+      setAgentMsg(`Stream error on Deck ${deckSide}, mixing next...`);
+      advanceTrack("Auto-skipped");
+    } else if (track) {
+      const nextQueue = queueRef.current.filter((_, idx) => idx !== targetIdx);
+      setQueue(nextQueue);
+      queueRef.current = nextQueue;
+      const replacement = nextQueue[targetIdx] ?? null;
+      if (replacement) cueDeck(deckSide, replacement);
+    }
+  };
+
   const activeSongIsDirectAudio = Boolean(getDirectAudioSrc(liveSong));
 
   const renderDeckPanel = (side: "A" | "B") => {
@@ -1156,7 +1271,7 @@ export function LiveDjPlayer({
         </div>
 
         {/* Jog Wheel + Proportional Song Title */}
-        <div className="mt-4 flex items-center gap-4">
+        <div className="mt-3 flex items-center gap-3 sm:mt-4 sm:gap-4">
           <JogWheel
             youtubeId={song.youtubeId}
             artworkUrl={song.artworkUrl}
@@ -1175,7 +1290,7 @@ export function LiveDjPlayer({
           <div className="min-w-0 flex-1">
             <h2
               title={song.title}
-              className="line-clamp-2 font-display text-[clamp(22px,2.4vw,36px)] uppercase leading-[0.95] tracking-wide text-white"
+              className="line-clamp-2 font-display text-[clamp(20px,5.2vw,36px)] uppercase leading-[0.95] tracking-wide text-white lg:text-[clamp(22px,2.4vw,36px)]"
             >
               {song.title}
             </h2>
@@ -1290,23 +1405,21 @@ export function LiveDjPlayer({
         ref={audioARef}
         crossOrigin="anonymous"
         preload="auto"
-        onError={() => {
-          if (liveDeckRef.current === "A" && getDirectAudioSrc(liveSong)) {
-            setAgentMsg("Stream error on Deck A, mixing next...");
-            advanceTrack("Auto-skipped");
-          }
+        onLoadedMetadata={(e) => {
+          const dur = e.currentTarget.duration;
+          if (Number.isFinite(dur) && dur > 5) setDurA(Math.round(dur));
         }}
+        onError={() => handleAudioError("A")}
       />
       <audio
         ref={audioBRef}
         crossOrigin="anonymous"
         preload="auto"
-        onError={() => {
-          if (liveDeckRef.current === "B" && getDirectAudioSrc(liveSong)) {
-            setAgentMsg("Stream error on Deck B, mixing next...");
-            advanceTrack("Auto-skipped");
-          }
+        onLoadedMetadata={(e) => {
+          const dur = e.currentTarget.duration;
+          if (Number.isFinite(dur) && dur > 5) setDurB(Math.round(dur));
         }}
+        onError={() => handleAudioError("B")}
       />
       <input
         ref={fileInputRef}
@@ -1382,19 +1495,31 @@ export function LiveDjPlayer({
                 else setExitArmed(true);
               }}
               aria-label="Exit to home"
-              className={`flex h-10 min-w-10 items-center justify-center rounded-full border px-3 font-display text-base tracking-wide transition sm:h-11 sm:min-w-11 ${
+              className={`flex h-10 min-w-10 items-center justify-center rounded-full border px-3 font-display text-sm tracking-wide transition sm:h-11 sm:min-w-11 sm:text-base ${
                 exitArmed
                   ? "border-lime bg-lime text-ink"
                   : "border-white/25 text-white/75 hover:border-lime hover:text-lime"
               }`}
             >
-              {exitArmed ? "END PARTY? TAP AGAIN" : <CloseSvg className="h-4 w-4" />}
+              {exitArmed ? "END? TAP AGAIN" : <CloseSvg className="h-4 w-4" />}
             </button>
           </div>
         </header>
 
+        {/* Mobile Setlist Summary & Edit Bar */}
+        <div className="flex items-center justify-between gap-2 rounded-full border border-white/15 bg-white/5 px-3.5 py-1.5 text-[11px] font-semibold tracking-wider text-white/75 md:hidden">
+          <span className="truncate uppercase">{summaryLabel}</span>
+          <button
+            type="button"
+            onClick={onChangeAnswers}
+            className="shrink-0 font-display text-sm tracking-wide text-lime"
+          >
+            CHANGE SET
+          </button>
+        </div>
+
         {/* Main 3-Column Pro DJ Console */}
-        <section className="relative grid flex-1 grid-cols-1 items-stretch gap-4 lg:grid-cols-[1fr_270px_1fr]">
+        <section className="relative grid flex-1 grid-cols-1 items-stretch gap-3 sm:gap-4 lg:grid-cols-[1fr_270px_1fr]">
           {/* LEFT: DECK A */}
           {renderDeckPanel("A")}
 
@@ -1450,9 +1575,9 @@ export function LiveDjPlayer({
             </div>
 
             {/* Real Web Audio 3-Band EQ & Filter */}
-            <div className="space-y-1.5 rounded-2xl border border-white/10 bg-black/35 p-2.5">
+            <div className="grid grid-cols-2 gap-x-3 gap-y-2 rounded-2xl border border-white/10 bg-black/35 p-2.5 lg:grid-cols-1 lg:gap-y-1.5">
               <div className="flex items-center gap-2">
-                <span className="w-11 font-mono text-[10px] font-bold text-white/60">
+                <span className="w-9 shrink-0 font-mono text-[10px] font-bold text-white/60 sm:w-11">
                   BASS
                 </span>
                 <input
@@ -1462,16 +1587,17 @@ export function LiveDjPlayer({
                   value={eqBass}
                   aria-label="BASS"
                   onChange={(e) => setEqBass(Number(e.target.value))}
-                  className="h-1 flex-1 cursor-pointer accent-[#00e5ff]"
+                  style={{ "--fader-color": "var(--color-lime)" } as React.CSSProperties}
+                  className="dj-fader min-w-0 flex-1 cursor-pointer"
                 />
-                <span className="w-12 text-right font-mono text-[10px] tabular-nums text-white/55">
+                <span className="w-10 shrink-0 text-right font-mono text-[10px] tabular-nums text-white/55 sm:w-12">
                   {eqBass > 0 ? "+" : ""}
                   {eqBass}dB
                 </span>
               </div>
 
               <div className="flex items-center gap-2">
-                <span className="w-11 font-mono text-[10px] font-bold text-white/60">
+                <span className="w-9 shrink-0 font-mono text-[10px] font-bold text-white/60 sm:w-11">
                   MID
                 </span>
                 <input
@@ -1481,16 +1607,17 @@ export function LiveDjPlayer({
                   value={eqMid}
                   aria-label="MID"
                   onChange={(e) => setEqMid(Number(e.target.value))}
-                  className="h-1 flex-1 cursor-pointer accent-[#00e5ff]"
+                  style={{ "--fader-color": "var(--color-lime)" } as React.CSSProperties}
+                  className="dj-fader min-w-0 flex-1 cursor-pointer"
                 />
-                <span className="w-12 text-right font-mono text-[10px] tabular-nums text-white/55">
+                <span className="w-10 shrink-0 text-right font-mono text-[10px] tabular-nums text-white/55 sm:w-12">
                   {eqMid > 0 ? "+" : ""}
                   {eqMid}dB
                 </span>
               </div>
 
               <div className="flex items-center gap-2">
-                <span className="w-11 font-mono text-[10px] font-bold text-white/60">
+                <span className="w-9 shrink-0 font-mono text-[10px] font-bold text-white/60 sm:w-11">
                   HIGH
                 </span>
                 <input
@@ -1500,16 +1627,17 @@ export function LiveDjPlayer({
                   value={eqHigh}
                   aria-label="HIGH"
                   onChange={(e) => setEqHigh(Number(e.target.value))}
-                  className="h-1 flex-1 cursor-pointer accent-[#00e5ff]"
+                  style={{ "--fader-color": "var(--color-lime)" } as React.CSSProperties}
+                  className="dj-fader min-w-0 flex-1 cursor-pointer"
                 />
-                <span className="w-12 text-right font-mono text-[10px] tabular-nums text-white/55">
+                <span className="w-10 shrink-0 text-right font-mono text-[10px] tabular-nums text-white/55 sm:w-12">
                   {eqHigh > 0 ? "+" : ""}
                   {eqHigh}dB
                 </span>
               </div>
 
               <div className="flex items-center gap-2">
-                <span className="w-11 font-mono text-[10px] font-bold text-white/60">
+                <span className="w-9 shrink-0 font-mono text-[10px] font-bold text-white/60 sm:w-11">
                   FILTER
                 </span>
                 <input
@@ -1519,9 +1647,10 @@ export function LiveDjPlayer({
                   value={eqFilter}
                   aria-label="FILTER"
                   onChange={(e) => setEqFilter(Number(e.target.value))}
-                  className="h-1 flex-1 cursor-pointer accent-[#00e5ff]"
+                  style={{ "--fader-color": "var(--color-lime)" } as React.CSSProperties}
+                  className="dj-fader min-w-0 flex-1 cursor-pointer"
                 />
-                <span className="w-12 text-right font-mono text-[10px] tabular-nums text-white/55">
+                <span className="w-10 shrink-0 text-right font-mono text-[10px] tabular-nums text-white/55 sm:w-12">
                   {eqFilter >= 98
                     ? "OPEN"
                     : `${mapFilterSliderToHz(eqFilter)}Hz`}
@@ -1547,7 +1676,8 @@ export function LiveDjPlayer({
                     setVolA(v);
                     applyVolumes(crossfader, v, volB);
                   }}
-                  className="mt-1 h-1.5 w-full cursor-pointer accent-[#00e5ff]"
+                  style={{ "--fader-color": "var(--color-lime)" } as React.CSSProperties}
+                  className="dj-fader mt-1.5 w-full cursor-pointer"
                 />
               </div>
               <div>
@@ -1566,7 +1696,8 @@ export function LiveDjPlayer({
                     setVolB(v);
                     applyVolumes(crossfader, volA, v);
                   }}
-                  className="mt-1 h-1.5 w-full cursor-pointer accent-[#ff9f1c]"
+                  style={{ "--fader-color": "var(--deck-b)" } as React.CSSProperties}
+                  className="dj-fader mt-1.5 w-full cursor-pointer"
                 />
               </div>
             </div>
@@ -1642,9 +1773,9 @@ export function LiveDjPlayer({
           {isPaused && (
             <div
               onClick={togglePause}
-              className="absolute inset-0 z-20 flex cursor-pointer flex-col items-center justify-center rounded-3xl bg-ink/70 backdrop-blur-[2px] text-center"
+              className="fixed inset-0 z-30 flex cursor-pointer flex-col items-center justify-center bg-ink/80 px-6 text-center backdrop-blur-sm"
             >
-              <div className="paused-stamp font-display text-[clamp(64px,12vw,160px)] uppercase leading-none tracking-tight">
+              <div className="paused-stamp font-display text-[clamp(64px,16vw,160px)] uppercase leading-none tracking-tight">
                 PAUSED
               </div>
               <p className="mt-3 font-sans text-xs font-bold uppercase tracking-[0.22em] text-lime sm:text-base">
@@ -1652,12 +1783,22 @@ export function LiveDjPlayer({
                 {formatTime(liveDeck === "A" ? timeA : timeB)} · SPACE OR TAP
                 TO RESUME
               </p>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  finishParty();
+                }}
+                className="mt-8 rounded-full border-2 border-white/25 px-5 py-2 font-display text-lg tracking-wide text-white/75 transition hover:border-lime hover:text-lime"
+              >
+                END PARTY
+              </button>
             </div>
           )}
 
           {/* Browser Autoplay Fallback */}
           {autoplayNeeded && !isPaused && (
-            <div className="absolute inset-0 z-30 flex items-center justify-center rounded-3xl bg-ink/75 backdrop-blur-sm">
+            <div className="fixed inset-0 z-40 flex items-center justify-center bg-ink/80 px-6 backdrop-blur-sm">
               <button
                 type="button"
                 onClick={() => {
@@ -1689,11 +1830,11 @@ export function LiveDjPlayer({
               </p>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="rounded-full border border-emerald-400/50 bg-emerald-400/10 px-3.5 py-1 font-display text-base tracking-wide text-emerald-300 transition hover:bg-emerald-400/20"
+                className="rounded-full border border-emerald-400/50 bg-emerald-400/10 px-3 py-1 font-display text-sm tracking-wide text-emerald-300 transition hover:bg-emerald-400/20 sm:px-3.5 sm:text-base"
               >
                 ＋ MULTI-MP3 (0 ADS)
               </button>
@@ -1703,7 +1844,7 @@ export function LiveDjPlayer({
                   setPlayNextOpen(true);
                   void loadAllCatalogs().then(setAllCatalog);
                 }}
-                className="rounded-full border border-lime/70 bg-lime/10 px-4 py-1 font-display text-base tracking-wide text-lime transition hover:bg-lime/20"
+                className="rounded-full border border-lime/70 bg-lime/10 px-3.5 py-1 font-display text-sm tracking-wide text-lime transition hover:bg-lime/20 sm:px-4 sm:text-base"
               >
                 ＋ PLAY NEXT
               </button>
@@ -1791,7 +1932,7 @@ export function LiveDjPlayer({
                 </div>
               </div>
 
-              <div className="mt-4 flex gap-2">
+              <div className="mt-4 flex flex-col gap-2 sm:flex-row">
                 <input
                   value={searchQuery}
                   onChange={(e) => {
@@ -1801,13 +1942,13 @@ export function LiveDjPlayer({
                   placeholder="Search Audius ad-free remixes, 7,753+ catalog, or paste MP3 / YouTube URL"
                   aria-label="Search songs"
                   autoFocus
-                  className="w-full flex-1 rounded-2xl border-2 border-white/20 bg-transparent px-5 py-3 text-lg text-white placeholder:text-white/35 focus:border-lime focus:outline-none"
+                  className="w-full flex-1 rounded-2xl border-2 border-white/20 bg-transparent px-4 py-2.5 text-base text-white placeholder:text-white/35 focus:border-lime focus:outline-none sm:px-5 sm:py-3 sm:text-lg"
                 />
                 <button
                   type="button"
                   disabled={!searchQuery.trim() || searchingAudius}
                   onClick={() => void handleSearchAudiusLive(searchQuery)}
-                  className="shrink-0 rounded-2xl border-2 border-emerald-400/70 bg-emerald-400/10 px-4 font-display text-xl text-emerald-300 transition hover:bg-emerald-400/20 disabled:opacity-40"
+                  className="shrink-0 rounded-2xl border-2 border-emerald-400/70 bg-emerald-400/10 px-4 py-2.5 font-display text-lg text-emerald-300 transition hover:bg-emerald-400/20 disabled:opacity-40 sm:text-xl"
                 >
                   {searchingAudius ? "…" : "⚡ AD-FREE SEARCH"}
                 </button>

@@ -16,7 +16,13 @@ const inter = Inter({
   display: "swap",
 });
 
+const basePath = process.env.NEXT_PUBLIC_BASE_PATH || "";
+const siteOrigin = basePath
+  ? `https://prajwalsharma08.github.io${basePath}/`
+  : "http://localhost:3000/";
+
 export const metadata: Metadata = {
+  metadataBase: new URL(siteOrigin),
   title: `${BRAND.displayName} — Automated Party DJ`,
   description: BRAND.description,
   openGraph: {

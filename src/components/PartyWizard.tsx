@@ -226,6 +226,9 @@ export function PartyWizard() {
   const [loadedCatalogSongs, setLoadedCatalogSongs] = useState<Song[]>([]);
   const [loadingQueue, setLoadingQueue] = useState(false);
   const [sourceMode, setSourceMode] = useState<"audius" | "youtube">("audius");
+  const [queueOrigin, setQueueOrigin] = useState<
+    "wizard" | "local" | "url" | "saved"
+  >("wizard");
   const [customUrlOpen, setCustomUrlOpen] = useState(false);
   const [customUrlText, setCustomUrlText] = useState("");
   const [customUrlLoading, setCustomUrlLoading] = useState(false);
@@ -393,6 +396,7 @@ export function PartyWizard() {
     setArtistQuery("");
     setShowAllArtists(false);
     setSourceMode("audius");
+    setQueueOrigin("wizard");
     setCustomUrlOpen(false);
     setCustomUrlError(null);
   };
@@ -434,10 +438,12 @@ export function PartyWizard() {
       const limit = nextCrowd === "small" ? 18 : nextCrowd === "medium" ? 25 : 30;
       const audiusSet = await buildAudiusPartySet(langsToFetch, {
         artists: selectedArtists,
+        genresByLang,
         limit,
       });
       if (audiusSet.length > 0) {
         setQueue(audiusSet.map((s) => applyHookOverride(s, hooks)));
+        setQueueOrigin("wizard");
         setLoadingQueue(false);
         setScreen("queue");
         return;
@@ -459,6 +465,7 @@ export function PartyWizard() {
     }).map((s) => applyHookOverride(s, hooks));
 
     setQueue(generated);
+    setQueueOrigin("wizard");
     setLoadingQueue(false);
     setScreen("queue");
   };
@@ -487,6 +494,7 @@ export function PartyWizard() {
     });
 
     setQueue(localSongs);
+    setQueueOrigin("local");
     setScreen("queue");
     e.target.value = "";
   };
@@ -515,6 +523,7 @@ export function PartyWizard() {
     }
 
     setQueue(combined.slice(0, 80));
+    setQueueOrigin("url");
     setCustomUrlOpen(false);
     setScreen("queue");
   };
@@ -555,6 +564,8 @@ export function PartyWizard() {
     const name = occasion
       ? `${occasion.toUpperCase()} · ${langLabels || "Party"}`
       : `${langLabels || "Party"} Mix`;
+    const activeList = playedHistory.length > 0 ? playedHistory : queue;
+    const persistableSongs = activeList.filter((s) => !s.localAudioUrl);
     saveSet({
       id: `set-${Date.now()}`,
       name,
@@ -563,22 +574,27 @@ export function PartyWizard() {
       energy,
       crowd,
       shaadiOccasion: occasion,
-      songIds: (playedHistory.length > 0 ? playedHistory : queue).map(
-        (s) => s.id
-      ),
+      songIds: activeList.map((s) => s.id),
+      songs: persistableSongs.length > 0 ? persistableSongs : undefined,
     });
     setSetSavedBanner(true);
   };
 
   const handleLoadSavedSet = async (saved: SavedSet) => {
     const hooks = getTunedHooks();
-    const allPool = await loadAllCatalogs();
-    const combined = [...customSongs, ...allPool, ...getCachedCatalogSongs()];
-    const map = new Map(combined.map((s) => [s.id, s]));
-    const restored = saved.songIds
-      .map((id) => map.get(id))
-      .filter((s): s is Song => Boolean(s))
-      .map((s) => applyHookOverride(s, hooks));
+    let restored: Song[] = [];
+
+    if (saved.songs && saved.songs.length > 0) {
+      restored = saved.songs.map((s) => applyHookOverride(s, hooks));
+    } else {
+      const allPool = await loadAllCatalogs();
+      const combined = [...customSongs, ...allPool, ...getCachedCatalogSongs()];
+      const map = new Map(combined.map((s) => [s.id, s]));
+      restored = saved.songIds
+        .map((id) => map.get(id))
+        .filter((s): s is Song => Boolean(s))
+        .map((s) => applyHookOverride(s, hooks));
+    }
 
     setSelectedLangs(saved.languages);
     setEnergy(saved.energy);
@@ -591,6 +607,7 @@ export function PartyWizard() {
       setOccasion(null);
     }
     setQueue(restored.length > 0 ? restored : hydratedPool.slice(0, 20));
+    setQueueOrigin("saved");
     setSavedDrawerOpen(false);
     setScreen("queue");
   };
@@ -607,7 +624,7 @@ export function PartyWizard() {
           }}
           onBack={() => {
             setScreen("wizard");
-            setStep(4);
+            setStep(queueOrigin === "wizard" ? 4 : 0);
           }}
           onExit={resetHome}
           onApprove={() => setScreen("live")}
@@ -641,8 +658,8 @@ export function PartyWizard() {
     return (
       <div className="naux-root min-h-dvh bg-ink font-sans text-white">
         <ShaadiDecor on={shaadi} occasion={occasion} burstKey={0} calm />
-        <main className="mx-auto flex min-h-dvh max-w-6xl flex-col px-6 pb-20 pt-10 md:px-10">
-          <header className="flex items-center justify-between font-display text-3xl tracking-wide">
+        <main className="mx-auto flex min-h-dvh max-w-6xl flex-col px-4 pb-20 pt-6 sm:px-6 sm:pt-10 md:px-10">
+          <header className="flex items-center justify-between gap-2 font-display text-2xl tracking-wide sm:text-3xl">
             <button
               type="button"
               onClick={resetHome}
@@ -654,15 +671,15 @@ export function PartyWizard() {
               type="button"
               onClick={resetHome}
               aria-label="Exit to home"
-              className="flex h-14 min-w-14 items-center justify-center rounded-full border-2 border-white/30 text-white/75 transition hover:border-lime hover:text-lime"
+              className="flex h-10 min-w-10 items-center justify-center rounded-full border-2 border-white/30 text-white/75 transition hover:border-lime hover:text-lime sm:h-14 sm:min-w-14"
             >
-              <CloseSvg className="h-6 w-6" />
+              <CloseSvg className="h-5 w-5 sm:h-6 sm:w-6" />
             </button>
           </header>
 
-          <div className="mt-12 grid gap-10 md:grid-cols-[1.3fr_0.9fr] md:items-start">
+          <div className="mt-8 grid gap-8 sm:mt-12 sm:gap-10 md:grid-cols-[1.3fr_0.9fr] md:items-start">
             <div>
-              <h1 className="font-display text-[48px] uppercase leading-[0.9] md:text-[clamp(56px,7vw,108px)]">
+              <h1 className="font-display text-[clamp(36px,9vw,108px)] uppercase leading-[0.9]">
                 THAT WAS THE SET
               </h1>
               <p className="mt-4 text-xl text-white/65">
@@ -763,29 +780,29 @@ export function PartyWizard() {
     <div className="naux-root min-h-dvh bg-ink font-sans text-white">
       <ShaadiDecor on={shaadi} occasion={occasion} burstKey={burstKey} />
 
-      <main className="mx-auto flex min-h-dvh max-w-6xl flex-col px-6 pb-36 pt-10 md:px-10 md:pb-44">
+      <main className="mx-auto flex min-h-dvh max-w-6xl flex-col px-4 pb-28 pt-6 sm:px-6 sm:pb-36 sm:pt-10 md:px-10 md:pb-44">
         {/* Top Bar */}
-        <header className="flex items-center justify-between font-display text-3xl tracking-wide">
+        <header className="flex items-center justify-between gap-2 font-display text-2xl tracking-wide sm:text-3xl">
           <button
             type="button"
             onClick={resetHome}
             aria-label={`${BRAND.displayName} home`}
-            className="text-lime transition hover:opacity-85"
+            className="shrink-0 text-lime transition hover:opacity-85"
           >
             {BRAND.name}
           </button>
 
-          <div className="flex items-center gap-5">
+          <div className="flex items-center gap-3 sm:gap-5">
             {step === 0 && !shaadi && (
               <button
                 type="button"
                 onClick={() => setSavedDrawerOpen(true)}
-                className="text-2xl text-white/60 transition hover:text-white md:text-3xl"
+                className="text-lg text-white/60 transition hover:text-white sm:text-2xl md:text-3xl"
               >
                 SAVED SETS{savedSets.length > 0 ? ` (${savedSets.length})` : ""}
               </button>
             )}
-            <span className="text-white/50 tabular-nums">
+            <span className="text-lg text-white/50 tabular-nums sm:text-2xl md:text-3xl">
               {displayStepNumber} / 5
             </span>
             {(step !== 0 || shaadi) && (
@@ -793,9 +810,9 @@ export function PartyWizard() {
                 type="button"
                 onClick={resetHome}
                 aria-label="Exit to home"
-                className="flex h-14 min-w-14 items-center justify-center rounded-full border-2 border-white/30 text-white/75 transition hover:border-lime hover:text-lime"
+                className="flex h-10 min-w-10 items-center justify-center rounded-full border-2 border-white/30 text-white/75 transition hover:border-lime hover:text-lime sm:h-14 sm:min-w-14"
               >
-                <CloseSvg className="h-6 w-6" />
+                <CloseSvg className="h-5 w-5 sm:h-6 sm:w-6" />
               </button>
             )}
           </div>
@@ -803,7 +820,7 @@ export function PartyWizard() {
 
         {/* STEP -1: SHAADI FUNCTION SELECT */}
         {step === -1 && (
-          <section className="mt-10 flex-1">
+          <section className="mt-7 flex-1 sm:mt-10">
             <button
               type="button"
               onClick={() => {
@@ -811,18 +828,18 @@ export function PartyWizard() {
                 setOccasion(null);
                 setStep(0);
               }}
-              className="mb-4 font-display text-2xl text-white/55 transition hover:text-white"
+              className="mb-3 font-display text-xl text-white/55 transition hover:text-white sm:mb-4 sm:text-2xl"
             >
               ← BACK
             </button>
-            <h1 className="font-display text-[44px] uppercase leading-[0.9] md:text-[clamp(56px,8vw,120px)]">
+            <h1 className="font-display text-[clamp(34px,9.5vw,120px)] uppercase leading-[0.9]">
               WHICH FUNCTION?
             </h1>
-            <p className="mt-4 text-lg text-white/70 md:text-2xl">
+            <p className="mt-3 text-base text-white/70 sm:mt-4 sm:text-lg md:text-2xl">
               Shaadi mode. Pick what&apos;s happening right now.
             </p>
 
-            <div className="mt-8 grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-4">
+            <div className="mt-6 grid grid-cols-2 gap-3 sm:mt-8 md:grid-cols-3 md:gap-4">
               {SHAADI_OCCASIONS.map((occ, idx) => {
                 const active = occasion === occ.id;
                 return (
@@ -837,17 +854,17 @@ export function PartyWizard() {
                         "--occ": occ.accent,
                       } as React.CSSProperties
                     }
-                    className={`pop-in occ-tile flex min-h-32 flex-col justify-between rounded-3xl border-4 p-5 text-left transition md:min-h-40 md:p-6 ${
+                    className={`pop-in occ-tile flex min-h-24 flex-col justify-between rounded-2xl border-4 p-4 text-left transition sm:min-h-32 sm:rounded-3xl sm:p-5 md:min-h-40 md:p-6 ${
                       active
                         ? "border-lime bg-lime text-ink"
                         : "border-white/20 text-white"
                     }`}
                   >
-                    <span className="font-display text-3xl uppercase leading-none tracking-wide md:text-5xl">
+                    <span className="font-display text-2xl uppercase leading-none tracking-wide sm:text-3xl md:text-5xl">
                       {occ.label}
                     </span>
                     <span
-                      className={`mt-3 text-sm md:text-base ${
+                      className={`mt-2 text-xs sm:mt-3 sm:text-sm md:text-base ${
                         active ? "text-ink/80" : "text-white/65"
                       }`}
                     >
@@ -862,22 +879,22 @@ export function PartyWizard() {
 
         {/* STEP 0: LANGUAGES */}
         {step === 0 && (
-          <section className="mt-10 flex-1">
+          <section className="mt-7 flex-1 sm:mt-10">
             {shaadi && (
               <button
                 type="button"
                 onClick={() => setStep(-1)}
-                className="mb-4 font-display text-2xl text-white/55 transition hover:text-white"
+                className="mb-3 font-display text-xl text-white/55 transition hover:text-white sm:mb-4 sm:text-2xl"
               >
                 ← BACK
               </button>
             )}
-            <h1 className="font-display text-[44px] uppercase leading-[0.9] md:text-[clamp(56px,8vw,120px)]">
+            <h1 className="font-display text-[clamp(34px,9.5vw,120px)] uppercase leading-[0.9]">
               WHAT ARE WE PLAYING?
             </h1>
 
-            <div className="mt-5 flex flex-wrap items-center justify-between gap-4">
-              <p className="text-lg text-white/70 md:text-2xl">
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 sm:mt-5 sm:gap-4">
+              <p className="text-base text-white/70 sm:text-lg md:text-2xl">
                 {shaadi
                   ? "Pick every language the family wants."
                   : "Pick every language the room wants."}
@@ -887,7 +904,7 @@ export function PartyWizard() {
                 <button
                   type="button"
                   onClick={() => setStep(-1)}
-                  className="rounded-full border-2 border-lime/70 bg-lime/10 px-4 py-1.5 font-display text-lg uppercase tracking-wide text-lime transition hover:bg-lime/20 md:text-xl"
+                  className="rounded-full border-2 border-lime/70 bg-lime/10 px-4 py-1.5 font-display text-base uppercase tracking-wide text-lime transition hover:bg-lime/20 sm:text-lg md:text-xl"
                 >
                   {occasion ?? "SHAADI"} · CHANGE
                 </button>
@@ -900,20 +917,20 @@ export function PartyWizard() {
                     setBurstKey((k) => k + 1);
                     setStep(-1);
                   }}
-                  className="shaadi-cta flex items-center gap-3 rounded-full bg-[linear-gradient(90deg,#ffd166,#ffb703_45%,#fb8500)] px-5 py-2.5 font-display text-xl tracking-wide text-[#5c0a17] shadow-[0_0_32px_rgba(255,183,3,0.35)] transition hover:scale-[1.02] md:px-6 md:text-2xl"
+                  className="shaadi-cta flex items-center gap-2.5 rounded-full bg-[linear-gradient(90deg,#ffd166,#ffb703_45%,#fb8500)] px-4 py-2 font-display text-lg tracking-wide text-[#5c0a17] shadow-[0_0_32px_rgba(255,183,3,0.35)] transition hover:scale-[1.02] sm:gap-3 sm:px-5 sm:py-2.5 sm:text-xl md:px-6 md:text-2xl"
                 >
-                  <MarigoldSvg className="genda-turn h-6 w-6 shrink-0" />
+                  <MarigoldSvg className="genda-turn h-5 w-5 shrink-0 sm:h-6 sm:w-6" />
                   <span>HAVING A SHAADI? →</span>
                 </button>
               )}
             </div>
 
-            <div className="mt-6 flex flex-wrap items-center gap-2.5">
+            <div className="mt-5 flex flex-wrap items-center gap-2 sm:mt-6 sm:gap-2.5">
               <button
                 type="button"
                 aria-pressed={sourceMode === "audius"}
                 onClick={() => setSourceMode("audius")}
-                className={`rounded-full border-2 px-4 py-1.5 font-display text-lg tracking-wide transition ${
+                className={`rounded-full border-2 px-3.5 py-1.5 font-display text-sm tracking-wide transition sm:px-4 sm:text-lg ${
                   sourceMode === "audius"
                     ? "border-emerald-400 bg-emerald-400 text-ink"
                     : "border-emerald-400/50 bg-emerald-400/10 text-emerald-300 hover:bg-emerald-400/20"
@@ -924,7 +941,7 @@ export function PartyWizard() {
               <button
                 type="button"
                 onClick={() => bulkFileRef.current?.click()}
-                className="rounded-full border-2 border-white/25 bg-white/5 px-4 py-1.5 font-display text-lg tracking-wide text-white/85 transition hover:border-lime hover:text-lime"
+                className="rounded-full border-2 border-white/25 bg-white/5 px-3.5 py-1.5 font-display text-sm tracking-wide text-white/85 transition hover:border-lime hover:text-lime sm:px-4 sm:text-lg"
               >
                 📁 LOCAL MP3s (0 ADS)
               </button>
@@ -935,7 +952,7 @@ export function PartyWizard() {
                   setCustomUrlOpen((v) => !v);
                   setCustomUrlError(null);
                 }}
-                className={`rounded-full border-2 px-4 py-1.5 font-display text-lg tracking-wide transition ${
+                className={`rounded-full border-2 px-3.5 py-1.5 font-display text-sm tracking-wide transition sm:px-4 sm:text-lg ${
                   customUrlOpen
                     ? "border-lime bg-lime text-ink"
                     : "border-white/25 bg-white/5 text-white/85 hover:border-lime hover:text-lime"
@@ -947,7 +964,7 @@ export function PartyWizard() {
                 type="button"
                 aria-pressed={sourceMode === "youtube"}
                 onClick={() => setSourceMode("youtube")}
-                className={`rounded-full border-2 px-4 py-1.5 font-display text-lg tracking-wide transition ${
+                className={`rounded-full border-2 px-3.5 py-1.5 font-display text-sm tracking-wide transition sm:px-4 sm:text-lg ${
                   sourceMode === "youtube"
                     ? "border-lime bg-lime text-ink"
                     : "border-white/15 text-white/55 hover:border-white/35 hover:text-white/80"
@@ -1000,7 +1017,7 @@ export function PartyWizard() {
                       {lang.label}
                     </span>
                     <span
-                      className={`mt-2 text-base ${
+                      className={`mt-2 text-sm sm:text-base ${
                         pressed ? "text-ink/75" : "text-white/55"
                       }`}
                     >
@@ -1017,32 +1034,32 @@ export function PartyWizard() {
 
         {/* STEP 1: VIBES / GENRES */}
         {step === 1 && (
-          <section className="mt-10 flex-1">
+          <section className="mt-7 flex-1 sm:mt-10">
             <button
               type="button"
               onClick={() => setStep(0)}
-              className="mb-4 font-display text-2xl text-white/55 transition hover:text-white"
+              className="mb-3 font-display text-xl text-white/55 transition hover:text-white sm:mb-4 sm:text-2xl"
             >
               ← BACK
             </button>
-            <h1 className="font-display text-[44px] uppercase leading-[0.9] md:text-[clamp(56px,8vw,120px)]">
+            <h1 className="font-display text-[clamp(34px,9.5vw,120px)] uppercase leading-[0.9]">
               WHAT KIND?
             </h1>
-            <p className="mt-4 text-lg text-white/70 md:text-2xl">
+            <p className="mt-3 text-base text-white/70 sm:mt-4 sm:text-lg md:text-2xl">
               Optional. Skip a language to take anything in it.
             </p>
 
-            <div className="mt-8 space-y-8">
+            <div className="mt-6 space-y-6 sm:mt-8 sm:space-y-8">
               {selectedLangs.map((langId) => {
                 const langOpt = LANGUAGES.find((l) => l.id === langId);
                 if (!langOpt) return null;
                 const picked = genresByLang[langId] ?? [];
                 return (
                   <div key={langId}>
-                    <h2 className="font-display text-3xl uppercase text-white/60">
+                    <h2 className="font-display text-2xl uppercase text-white/60 sm:text-3xl">
                       {langOpt.label}
                     </h2>
-                    <div className="mt-3 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                    <div className="mt-3 grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
                       {langOpt.genres.map((g, idx) => {
                         const active = picked.includes(g.id);
                         const readyCount =
@@ -1058,21 +1075,23 @@ export function PartyWizard() {
                             aria-pressed={active}
                             onClick={() => toggleGenre(langId, g.id)}
                             style={{ "--i": idx } as React.CSSProperties}
-                            className={`pop-in flex min-h-28 flex-col justify-between rounded-3xl border-4 p-5 text-left transition ${
+                            className={`pop-in flex min-h-24 flex-col justify-between rounded-2xl border-4 p-4 text-left transition sm:min-h-28 sm:rounded-3xl sm:p-5 ${
                               active
                                 ? "border-lime bg-lime text-ink"
                                 : "border-white/15 text-white hover:border-white/40"
                             }`}
                           >
-                            <span className="font-display text-3xl uppercase leading-none tracking-wide md:text-4xl">
+                            <span className="font-display text-2xl uppercase leading-none tracking-wide sm:text-3xl md:text-4xl">
                               {g.label}
                             </span>
                             <span
-                              className={`mt-2 text-sm ${
+                              className={`mt-2 text-xs sm:text-sm ${
                                 active ? "text-ink/75" : "text-white/55"
                               }`}
                             >
-                              {readyCount} ready
+                              {sourceMode === "audius"
+                                ? "Ad-free mix vibe"
+                                : `${readyCount} ready`}
                             </span>
                           </button>
                         );
@@ -1087,20 +1106,20 @@ export function PartyWizard() {
 
         {/* STEP 2: ARTISTS */}
         {step === 2 && (
-          <section className="mt-10 flex-1">
+          <section className="mt-7 flex-1 sm:mt-10">
             <button
               type="button"
               onClick={() => setStep(1)}
-              className="mb-4 font-display text-2xl text-white/55 transition hover:text-white"
+              className="mb-3 font-display text-xl text-white/55 transition hover:text-white sm:mb-4 sm:text-2xl"
             >
               ← BACK
             </button>
-            <h1 className="font-display text-[44px] uppercase leading-[0.9] md:text-[clamp(56px,8vw,120px)]">
+            <h1 className="font-display text-[clamp(34px,9.5vw,120px)] uppercase leading-[0.9]">
               WHO&apos;S ON THE GUEST LIST?
             </h1>
 
-            <div className="mt-5 flex flex-wrap items-center justify-between gap-4">
-              <p className="text-lg text-white/70 md:text-2xl">
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 sm:mt-5 sm:gap-4">
+              <p className="text-base text-white/70 sm:text-lg md:text-2xl">
                 Optional. Pick the artists you love: most of the set will be
                 theirs.
               </p>
@@ -1110,22 +1129,22 @@ export function PartyWizard() {
                   setSelectedArtists([]);
                   setStep(shaadi ? 4 : 3);
                 }}
-                className="rounded-full border-2 border-lime/70 bg-lime/10 px-5 py-2 font-display text-xl tracking-wide text-lime transition hover:bg-lime/20"
+                className="rounded-full border-2 border-lime/70 bg-lime/10 px-4 py-1.5 font-display text-lg tracking-wide text-lime transition hover:bg-lime/20 sm:px-5 sm:py-2 sm:text-xl"
               >
                 SKIP · SURPRISE ME →
               </button>
             </div>
 
-            <div className="mt-6">
+            <div className="mt-5 sm:mt-6">
               <input
                 value={artistQuery}
                 onChange={(e) => setArtistQuery(e.target.value)}
                 placeholder="Find any artist"
-                className="w-full rounded-2xl border-2 border-white/20 bg-transparent px-5 py-3 text-lg text-white placeholder:text-white/35 focus:border-lime focus:outline-none md:max-w-md"
+                className="w-full rounded-2xl border-2 border-white/20 bg-transparent px-4 py-2.5 text-base text-white placeholder:text-white/35 focus:border-lime focus:outline-none sm:px-5 sm:py-3 sm:text-lg md:max-w-md"
               />
             </div>
 
-            <div className="mt-6 flex flex-wrap gap-2 md:gap-3">
+            <div className="mt-5 flex flex-wrap gap-2 sm:mt-6 md:gap-3">
               {visibleArtists.map((artist) => {
                 const active = selectedArtists.includes(artist);
                 return (
@@ -1134,7 +1153,7 @@ export function PartyWizard() {
                     type="button"
                     aria-pressed={active}
                     onClick={() => toggleArtist(artist)}
-                    className={`rounded-full border-2 px-5 py-2 font-display text-xl uppercase tracking-wide transition md:text-2xl ${
+                    className={`rounded-full border-2 px-4 py-1.5 font-display text-lg uppercase tracking-wide transition sm:px-5 sm:py-2 sm:text-xl md:text-2xl ${
                       active
                         ? "border-lime bg-lime text-ink"
                         : "border-white/20 text-white/85 hover:border-lime/70"
@@ -1162,19 +1181,19 @@ export function PartyWizard() {
 
         {/* STEP 3: NIGHT ENERGY */}
         {step === 3 && (
-          <section className="mt-10 flex-1">
+          <section className="mt-7 flex-1 sm:mt-10">
             <button
               type="button"
               onClick={() => setStep(2)}
-              className="mb-4 font-display text-2xl text-white/55 transition hover:text-white"
+              className="mb-3 font-display text-xl text-white/55 transition hover:text-white sm:mb-4 sm:text-2xl"
             >
               ← BACK
             </button>
-            <h1 className="font-display text-[44px] uppercase leading-[0.9] md:text-[clamp(56px,8vw,120px)]">
+            <h1 className="font-display text-[clamp(34px,9.5vw,120px)] uppercase leading-[0.9]">
               WHERE IN THE NIGHT ARE WE?
             </h1>
 
-            <div className="mt-8 grid gap-4 md:grid-cols-2">
+            <div className="mt-6 grid gap-3 sm:mt-8 sm:gap-4 md:grid-cols-2">
               {ENERGY_CARDS.map((card, idx) => {
                 const active = energy === card.id;
                 return (
@@ -1187,17 +1206,17 @@ export function PartyWizard() {
                       setStep(4);
                     }}
                     style={{ "--i": idx } as React.CSSProperties}
-                    className={`pop-in flex min-h-36 flex-col justify-between rounded-3xl border-4 p-6 text-left transition md:min-h-[clamp(160px,28vh,300px)] md:p-8 ${
+                    className={`pop-in flex min-h-28 flex-col justify-between rounded-2xl border-4 p-5 text-left transition sm:min-h-36 sm:rounded-3xl sm:p-6 md:min-h-[clamp(160px,28vh,300px)] md:p-8 ${
                       active
                         ? "border-lime bg-lime text-ink"
                         : "border-white/15 text-white hover:border-lime"
                     }`}
                   >
-                    <span className="font-display text-4xl uppercase leading-none tracking-wide md:text-6xl">
+                    <span className="font-display text-3xl uppercase leading-none tracking-wide sm:text-4xl md:text-6xl">
                       {card.title}
                     </span>
                     <span
-                      className={`mt-3 text-lg md:text-xl ${
+                      className={`mt-2 text-base sm:mt-3 sm:text-lg md:text-xl ${
                         active ? "text-ink/80" : "text-white/60"
                       }`}
                     >
@@ -1212,24 +1231,26 @@ export function PartyWizard() {
 
         {/* STEP 4: CROWD SIZE */}
         {step === 4 && (
-          <section className="mt-10 flex-1">
+          <section className="mt-7 flex-1 sm:mt-10">
             <button
               type="button"
               onClick={() => setStep(shaadi ? 2 : 3)}
-              className="mb-4 font-display text-2xl text-white/55 transition hover:text-white"
+              className="mb-3 font-display text-xl text-white/55 transition hover:text-white sm:mb-4 sm:text-2xl"
             >
               ← BACK
             </button>
-            <h1 className="font-display text-[44px] uppercase leading-[0.9] md:text-[clamp(56px,8vw,120px)]">
+            <h1 className="font-display text-[clamp(34px,9.5vw,120px)] uppercase leading-[0.9]">
               HOW MANY PEOPLE?
             </h1>
             {loadingQueue && (
-              <p className="mt-3 font-display text-2xl uppercase tracking-wide text-lime">
-                Building tonight&apos;s set from the full library...
+              <p className="mt-3 font-display text-xl uppercase tracking-wide text-lime sm:text-2xl">
+                {sourceMode === "audius"
+                  ? "Fetching ad-free Audius tracks..."
+                  : "Building tonight's set from the full library..."}
               </p>
             )}
 
-            <div className="mt-8 grid gap-4 md:grid-cols-3">
+            <div className="mt-6 grid gap-3 sm:mt-8 sm:gap-4 md:grid-cols-3">
               {CROWD_CARDS.map((card, idx) => {
                 const active = crowd === card.id;
                 return (
@@ -1243,17 +1264,17 @@ export function PartyWizard() {
                       void buildAndOpenQueue(energy, card.id);
                     }}
                     style={{ "--i": idx } as React.CSSProperties}
-                    className={`pop-in flex min-h-36 flex-col justify-between rounded-3xl border-4 p-6 text-left transition md:min-h-[clamp(180px,32vh,320px)] md:p-8 ${
+                    className={`pop-in flex min-h-28 flex-col justify-between rounded-2xl border-4 p-5 text-left transition sm:min-h-36 sm:rounded-3xl sm:p-6 md:min-h-[clamp(180px,32vh,320px)] md:p-8 ${
                       active
                         ? "border-lime bg-lime text-ink"
                         : "border-white/15 text-white hover:border-lime"
                     }`}
                   >
-                    <span className="font-display text-5xl uppercase leading-none tracking-wide md:text-7xl">
+                    <span className="font-display text-4xl uppercase leading-none tracking-wide sm:text-5xl md:text-7xl">
                       {card.title}
                     </span>
                     <span
-                      className={`mt-3 text-lg md:text-xl ${
+                      className={`mt-2 text-base sm:mt-3 sm:text-lg md:text-xl ${
                         active ? "text-ink/80" : "text-white/60"
                       }`}
                     >
@@ -1324,7 +1345,7 @@ export function PartyWizard() {
       {/* Fixed Bottom NEXT Button on Steps 0, 1, 2 */}
       {(step === 0 || step === 1 || step === 2) && (
         <div
-          className="fixed inset-x-0 bottom-0 z-20 flex justify-end px-6 pb-6 pt-10 md:px-10 md:pb-8"
+          className="fixed inset-x-0 bottom-0 z-20 flex justify-end px-4 pb-4 pt-8 sm:px-6 sm:pb-6 sm:pt-10 md:px-10 md:pb-8"
           style={{
             background:
               "linear-gradient(to top, var(--naux-shade) 68%, transparent)",
@@ -1343,7 +1364,7 @@ export function PartyWizard() {
                 setStep(shaadi ? 4 : 3);
               }
             }}
-            className="h-20 w-full rounded-3xl bg-lime font-display text-4xl tracking-wide text-ink transition hover:scale-[1.01] active:scale-[0.99] disabled:bg-[var(--naux-off)] disabled:text-ink/70 md:h-24 md:w-auto md:px-14 md:text-5xl"
+            className="h-16 w-full rounded-2xl bg-lime font-display text-3xl tracking-wide text-ink transition hover:scale-[1.01] active:scale-[0.99] disabled:bg-[var(--naux-off)] disabled:text-ink/70 sm:h-20 sm:rounded-3xl sm:text-4xl md:h-24 md:w-auto md:px-14 md:text-5xl"
           >
             NEXT →
           </button>

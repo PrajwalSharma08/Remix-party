@@ -89,6 +89,7 @@ export interface SavedSet {
   crowd: CrowdSize;
   shaadiOccasion?: ShaadiOccasionId | null;
   songIds: string[];
+  songs?: Song[];
 }
 
 export interface SongRequestEntry {

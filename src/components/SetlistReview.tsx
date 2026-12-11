@@ -45,6 +45,14 @@ export function SetlistReview({
     onChangeSongs(songs.filter((s) => s.id !== id));
   };
 
+  const handleMoveUp = (idx: number) => {
+    if (idx <= 0 || idx >= songs.length) return;
+    const next = [...songs];
+    const [picked] = next.splice(idx, 1);
+    next.splice(idx - 1, 0, picked);
+    onChangeSongs(next);
+  };
+
   const handleDrop = (targetIdx: number) => {
     if (dragIdx === null || dragIdx === targetIdx) {
       setDragIdx(null);
@@ -137,45 +145,45 @@ export function SetlistReview({
 
   return (
     <div className="naux-root min-h-dvh bg-ink font-sans text-white">
-      <main className="mx-auto flex min-h-dvh max-w-6xl flex-col px-6 pb-36 pt-10 md:px-10 md:pb-44">
+      <main className="mx-auto flex min-h-dvh max-w-6xl flex-col px-4 pb-28 pt-6 sm:px-6 sm:pb-36 sm:pt-10 md:px-10 md:pb-44">
         {/* Top bar */}
-        <header className="flex items-center justify-between font-display text-3xl tracking-wide">
+        <header className="flex items-center justify-between gap-2 font-display text-2xl tracking-wide sm:text-3xl">
           <button
             type="button"
             onClick={onExit}
             aria-label={`${BRAND.displayName} home`}
-            className="text-lime transition hover:opacity-85"
+            className="shrink-0 text-lime transition hover:opacity-85"
           >
             {BRAND.name}
           </button>
 
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-2.5 sm:gap-4">
             <button
               type="button"
               onClick={onBack}
-              className="text-xl text-white/60 transition hover:text-white md:text-2xl"
+              className="text-base text-white/60 transition hover:text-white sm:text-xl md:text-2xl"
             >
-              ← CHANGE ANSWERS
+              ← EDIT SET
             </button>
             <button
               type="button"
               onClick={onExit}
               aria-label="Exit to home"
-              className="flex h-14 min-w-14 items-center justify-center rounded-full border-2 border-white/30 text-white/75 transition hover:border-lime hover:text-lime"
+              className="flex h-10 min-w-10 items-center justify-center rounded-full border-2 border-white/30 text-white/75 transition hover:border-lime hover:text-lime sm:h-14 sm:min-w-14"
             >
-              <CloseSvg className="h-6 w-6" />
+              <CloseSvg className="h-5 w-5 sm:h-6 sm:w-6" />
             </button>
           </div>
         </header>
 
         {/* Heading & Missing song expander */}
-        <div className="mt-10">
-          <h1 className="font-display text-[44px] uppercase leading-[0.9] md:text-[clamp(56px,8vw,120px)]">
+        <div className="mt-7 sm:mt-10">
+          <h1 className="font-display text-[clamp(36px,9.5vw,120px)] uppercase leading-[0.9]">
             TONIGHT&apos;S SET
           </h1>
 
-          <div className="mt-5 flex flex-wrap items-center gap-4">
-            <p className="text-lg text-white/70 md:text-xl">
+          <div className="mt-4 flex flex-wrap items-center gap-3 sm:mt-5 sm:gap-4">
+            <p className="text-base text-white/70 sm:text-lg md:text-xl">
               The first {songs.length} songs · more keep coming all night, same
               vibe
             </p>
@@ -186,7 +194,7 @@ export function SetlistReview({
                 setRequestStatus("idle");
                 setAddedLiveNote(null);
               }}
-              className="shrink-0 whitespace-nowrap rounded-full border-2 border-lime/70 bg-lime/10 px-4 py-1.5 text-base text-lime transition hover:bg-lime/20 md:ml-auto md:text-lg"
+              className="shrink-0 whitespace-nowrap rounded-full border-2 border-lime/70 bg-lime/10 px-3.5 py-1.5 text-sm text-lime transition hover:bg-lime/20 sm:px-4 sm:text-base md:ml-auto md:text-lg"
             >
               ＋ Missing a song? Request it
             </button>
@@ -197,11 +205,14 @@ export function SetlistReview({
               onSubmit={handleSendRequest}
               className="flex w-full max-w-2xl basis-full flex-col gap-3 pt-4"
             >
-              <label htmlFor="naux-request" className="text-xl text-white/70">
+              <label
+                htmlFor="naux-request"
+                className="text-base text-white/70 sm:text-xl"
+              >
                 Type a song or remix to add via Ad-Free Search, or paste a direct
                 MP3 / YouTube link.
               </label>
-              <div className="flex gap-3">
+              <div className="flex flex-col gap-2.5 sm:flex-row sm:gap-3">
                 <input
                   id="naux-request"
                   maxLength={240}
@@ -211,12 +222,12 @@ export function SetlistReview({
                     if (requestStatus !== "idle") setRequestStatus("idle");
                   }}
                   placeholder="e.g. Tauba Tauba remix, or https://.../song.mp3"
-                  className="h-16 flex-1 rounded-2xl border-2 border-white/25 bg-transparent px-5 text-xl text-white placeholder:text-white/30 focus:border-lime focus:outline-none"
+                  className="h-12 flex-1 rounded-2xl border-2 border-white/25 bg-transparent px-4 text-base text-white placeholder:text-white/30 focus:border-lime focus:outline-none sm:h-16 sm:px-5 sm:text-xl"
                 />
                 <button
                   type="submit"
                   disabled={!requestText.trim() || requestStatus === "sending"}
-                  className="h-16 rounded-2xl bg-lime px-7 font-display text-3xl text-ink transition hover:opacity-90 disabled:opacity-40"
+                  className="h-12 rounded-2xl bg-lime px-6 font-display text-2xl text-ink transition hover:opacity-90 disabled:opacity-40 sm:h-16 sm:px-7 sm:text-3xl"
                 >
                   {requestStatus === "sending" ? "…" : "SEND"}
                 </button>
@@ -288,27 +299,38 @@ export function SetlistReview({
                   type="button"
                   aria-label={`Reorder ${song.title}`}
                   title="Drag to reorder"
-                  className="cursor-grab px-1 text-xl text-white/35 transition hover:text-white active:cursor-grabbing"
+                  className="hidden cursor-grab px-1 text-xl text-white/35 transition hover:text-white active:cursor-grabbing sm:inline-block"
                 >
                   ⋮⋮
                 </button>
+                {idx > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => handleMoveUp(idx)}
+                    aria-label={`Move ${song.title} up`}
+                    title="Move up"
+                    className="flex h-9 w-8 shrink-0 items-center justify-center rounded-xl border border-white/20 text-sm text-white/60 transition hover:border-lime hover:text-lime sm:hidden"
+                  >
+                    ↑
+                  </button>
+                )}
 
-                <span className="w-7 text-right text-lg font-semibold tabular-nums text-white/45">
+                <span className="w-6 shrink-0 text-right text-sm font-semibold tabular-nums text-white/45 sm:w-7 sm:text-lg">
                   {idx + 1}
                 </span>
 
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2.5">
-                    <p className="truncate font-display text-[28px] uppercase leading-none tracking-wide text-white md:text-3xl">
+                  <div className="flex items-center gap-2">
+                    <p className="truncate font-display text-2xl uppercase leading-none tracking-wide text-white sm:text-[28px] md:text-3xl">
                       {song.title}
                     </p>
                     {(song.source === "audius" || song.source === "local") && (
-                      <span className="shrink-0 rounded-full border border-emerald-400/50 bg-emerald-400/10 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-300">
-                        {song.source === "audius" ? "AUDIUS · 0 ADS" : "MP3 · 0 ADS"}
+                      <span className="shrink-0 rounded-full border border-emerald-400/50 bg-emerald-400/10 px-1.5 py-0.5 font-mono text-[9px] font-bold text-emerald-300 sm:px-2 sm:text-[10px]">
+                        {song.source === "audius" ? "0 ADS" : "MP3 · 0 ADS"}
                       </span>
                     )}
                   </div>
-                  <p className="mt-1 truncate text-sm text-white/55 md:text-base">
+                  <p className="mt-1 truncate text-xs text-white/55 sm:text-sm md:text-base">
                     {song.artist}
                   </p>
                 </div>
@@ -346,7 +368,7 @@ export function SetlistReview({
                   type="button"
                   onClick={() => handleRemove(song.id)}
                   aria-label={`Remove ${song.title}`}
-                  className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border-2 border-white/25 text-xl text-white/70 transition hover:border-lime hover:text-lime md:h-14 md:w-14"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border-2 border-white/25 text-lg text-white/70 transition hover:border-lime hover:text-lime sm:h-12 sm:w-12 sm:rounded-2xl sm:text-xl md:h-14 md:w-14"
                 >
                   ✕
                 </button>
@@ -358,7 +380,7 @@ export function SetlistReview({
 
       {/* Fixed Bottom CTA */}
       <div
-        className="fixed inset-x-0 bottom-0 z-20 flex justify-end px-6 pb-6 pt-10 md:px-10 md:pb-8"
+        className="fixed inset-x-0 bottom-0 z-20 flex justify-end px-4 pb-4 pt-8 sm:px-6 sm:pb-6 sm:pt-10 md:px-10 md:pb-8"
         style={{
           background:
             "linear-gradient(to top, var(--naux-shade) 68%, transparent)",
@@ -368,7 +390,7 @@ export function SetlistReview({
           type="button"
           disabled={songs.length === 0}
           onClick={onApprove}
-          className="h-20 w-full rounded-3xl bg-lime font-display text-4xl tracking-wide text-ink transition hover:scale-[1.01] active:scale-[0.99] disabled:bg-[var(--naux-off)] disabled:text-ink/70 md:h-24 md:w-auto md:px-14 md:text-5xl"
+          className="h-16 w-full rounded-2xl bg-lime font-display text-3xl tracking-wide text-ink transition hover:scale-[1.01] active:scale-[0.99] disabled:bg-[var(--naux-off)] disabled:text-ink/70 sm:h-20 sm:rounded-3xl sm:text-4xl md:h-24 md:w-auto md:px-14 md:text-5xl"
         >
           APPROVE &amp; PLAY
         </button>

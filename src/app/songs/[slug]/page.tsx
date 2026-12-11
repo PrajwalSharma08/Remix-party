@@ -60,30 +60,30 @@ export default async function PlaylistDetailPage({
 
   return (
     <div className="naux-root min-h-dvh bg-ink font-sans text-white">
-      <main className="mx-auto min-h-dvh max-w-4xl px-6 py-12 md:px-10">
-        <header className="flex items-center justify-between font-display text-3xl tracking-wide">
+      <main className="mx-auto min-h-dvh max-w-4xl px-4 py-8 sm:px-6 sm:py-12 md:px-10">
+        <header className="flex items-center justify-between gap-2 font-display text-2xl tracking-wide sm:text-3xl">
           <Link href="/" className="text-lime transition hover:opacity-85">
             {BRAND.name}
           </Link>
           <Link
             href="/songs"
-            className="text-2xl text-white/60 transition hover:text-white"
+            className="text-lg text-white/60 transition hover:text-white sm:text-2xl"
           >
             ALL LISTS
           </Link>
         </header>
 
-        <h1 className="mt-10 font-display text-[48px] uppercase leading-[0.9] md:text-[clamp(56px,7vw,96px)]">
+        <h1 className="mt-8 font-display text-[clamp(36px,9.5vw,96px)] uppercase leading-[0.9] sm:mt-10">
           {playlist.title}
         </h1>
-        <p className="mt-4 text-lg text-white/70 md:text-xl">
+        <p className="mt-3 text-base text-white/70 sm:mt-4 sm:text-lg md:text-xl">
           {playlist.subtitle}
         </p>
 
-        <div className="mt-7">
+        <div className="mt-6 sm:mt-7">
           <Link
             href={`/?${query.toString()}`}
-            className="inline-block rounded-3xl bg-lime px-8 py-4 font-display text-3xl tracking-wide text-ink transition hover:opacity-90"
+            className="inline-block rounded-2xl bg-lime px-6 py-3 font-display text-2xl tracking-wide text-ink transition hover:opacity-90 sm:rounded-3xl sm:px-8 sm:py-4 sm:text-3xl"
           >
             PLAY THIS AS A SET →
           </Link>

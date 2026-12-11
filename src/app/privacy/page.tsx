@@ -28,17 +28,19 @@ export default function PrivacyPage() {
           browser.
         </li>
         <li>
-          <strong>Song requests &amp; custom tracks.</strong> Custom YouTube
-          tracks or requests added during a session remain local to your
-          device.
+          <strong>Song requests &amp; custom tracks.</strong> Custom audio links,
+          playlists, or YouTube requests added during a session remain local to
+          your device.
         </li>
       </ul>
 
-      <h2>YouTube</h2>
+      <h2>Streaming Providers</h2>
       <p>
-        Tracks play through YouTube&apos;s official embedded player (
-        <code>youtube.com/iframe_api</code>). YouTube handles video streaming
-        under Google&apos;s Privacy Policy.
+        Ad-Free DJ sets stream public tracks via Audius (
+        <code>api.audius.co</code>) or directly from local files selected on
+        your device. When you choose the optional YouTube mode, playback uses
+        YouTube&apos;s official embedded player (
+        <code>youtube.com/iframe_api</code>) under Google&apos;s Privacy Policy.
       </p>
 
       <h2>Contact</h2>

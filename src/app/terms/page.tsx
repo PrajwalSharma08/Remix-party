@@ -11,15 +11,17 @@ export default function TermsPage() {
   return (
     <LegalShell title="Terms" updated="Last updated December 2026">
       <p>
-        {BRAND.displayName} is a web app that plays music at parties through
-        YouTube&apos;s embedded player. By using it you agree to these terms.
+        {BRAND.displayName} is a web app that mixes music at parties using
+        ad-free Audius streams, local audio files, custom MP3 playlists, and an
+        optional YouTube embedded player. By using it you agree to these terms.
       </p>
 
-      <h2>YouTube</h2>
+      <h2>Streaming &amp; Audio Sources</h2>
       <p>
-        All audio and video playback happens through YouTube&apos;s embedded
-        IFrame Player API. Availability of individual songs depends on YouTube
-        and regional licensing.
+        Ad-Free streaming uses Audius&apos;s public streaming API, user-supplied
+        MP3/M3U links, and device-local audio files. Optional YouTube mode uses
+        YouTube&apos;s embedded IFrame Player API; song availability depends on
+        the respective provider and regional licensing.
       </p>
 
       <h2>Use it fairly</h2>

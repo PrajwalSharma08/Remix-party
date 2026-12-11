@@ -81,15 +81,15 @@ export function PlaylistSongList({
             key={song.id}
             className="flex items-center justify-between gap-4 border-b-2 border-white/10 py-4"
           >
-            <div className="flex min-w-0 items-center gap-4">
-              <span className="w-10 text-right text-lg font-semibold tabular-nums text-white/45">
+            <div className="flex min-w-0 items-center gap-3 sm:gap-4">
+              <span className="w-7 shrink-0 text-right text-sm font-semibold tabular-nums text-white/45 sm:w-10 sm:text-lg">
                 {idx + 1}
               </span>
               <div className="min-w-0">
-                <p className="truncate font-display text-3xl uppercase leading-none text-white">
+                <p className="truncate font-display text-2xl uppercase leading-none text-white sm:text-3xl">
                   {song.title}
                 </p>
-                <p className="mt-1 truncate text-base text-white/55">
+                <p className="mt-1 truncate text-sm text-white/55 sm:text-base">
                   {song.artist}
                 </p>
               </div>

@@ -1,4 +1,4 @@
-import { LanguageId, Song } from "@/types/party";
+import { GenreId, LanguageId, Song } from "@/types/party";
 
 const AUDIUS_BASE = "https://api.audius.co/v1";
 const APP_NAME = "RemixParty";
@@ -97,9 +97,26 @@ const LANG_AUDIUS_QUERIES: Record<LanguageId, string[]> = {
   malayalam: ["tamil remix", "edm dance"],
 };
 
+const GENRE_AUDIUS_HINTS: Partial<Record<GenreId, string>> = {
+  retro: "retro remix",
+  romantic: "lofi remix",
+  wedding: "shaadi bhangra remix",
+  "desi-hiphop": "desi hip hop",
+  edm: "edm festival mix",
+  party: "club remix",
+  dance: "dance remix",
+  sufi: "sufi remix",
+  hiphop: "hip hop remix",
+  pop: "pop remix",
+};
+
 export async function buildAudiusPartySet(
   languages: LanguageId[],
-  options?: { artists?: string[]; limit?: number }
+  options?: {
+    artists?: string[];
+    genresByLang?: Partial<Record<LanguageId, GenreId[]>>;
+    limit?: number;
+  }
 ): Promise<Song[]> {
   const targetLangs: LanguageId[] =
     languages.length > 0 ? languages : ["hindi", "punjabi", "english"];
@@ -111,6 +128,12 @@ export async function buildAudiusPartySet(
     if (queries.size >= 4) break;
   }
   for (const lang of targetLangs) {
+    const pickedGenres = options?.genresByLang?.[lang] ?? [];
+    for (const g of pickedGenres) {
+      const hint = GENRE_AUDIUS_HINTS[g];
+      if (hint) queries.add(`${lang} ${hint}`);
+      if (queries.size >= 7) break;
+    }
     for (const q of LANG_AUDIUS_QUERIES[lang] ?? ["bollywood remix"]) {
       queries.add(q);
       if (queries.size >= 7) break;

@@ -188,44 +188,46 @@ export default function TunePage() {
 
   return (
     <div className="naux-root min-h-dvh bg-ink font-sans text-white">
-      <main className="mx-auto flex min-h-dvh max-w-6xl flex-col px-6 pb-20 pt-10 md:px-10">
-        <header className="flex items-center justify-between font-display text-3xl tracking-wide">
+      <main className="mx-auto flex min-h-dvh max-w-6xl flex-col px-4 pb-16 pt-6 sm:px-6 sm:pb-20 sm:pt-10 md:px-10">
+        <header className="flex items-center justify-between gap-2 font-display text-2xl tracking-wide sm:text-3xl">
           <Link href="/" className="text-lime transition hover:opacity-85">
             {BRAND.name}
           </Link>
           <Link
             href="/"
             aria-label="Exit to home"
-            className="flex h-14 min-w-14 items-center justify-center rounded-full border-2 border-white/30 text-white/75 transition hover:border-lime hover:text-lime"
+            className="flex h-10 min-w-10 items-center justify-center rounded-full border-2 border-white/30 text-white/75 transition hover:border-lime hover:text-lime sm:h-14 sm:min-w-14"
           >
-            <CloseSvg className="h-6 w-6" />
+            <CloseSvg className="h-5 w-5 sm:h-6 sm:w-6" />
           </Link>
         </header>
 
-        <div className="mt-10">
-          <p className="font-display text-xl uppercase tracking-wider text-lime">
+        <div className="mt-7 sm:mt-10">
+          <p className="font-display text-lg uppercase tracking-wider text-lime sm:text-xl">
             {Math.max(songs.length, CATALOG_META.totalSongs)} SONGS READY
           </p>
-          <h1 className="mt-2 font-display text-[44px] uppercase leading-[0.9] md:text-[clamp(52px,7vw,96px)]">
+          <h1 className="mt-2 font-display text-[clamp(34px,9.5vw,96px)] uppercase leading-[0.9]">
             HELP PICK THE BEST PART
           </h1>
-          <p className="mt-3 text-lg text-white/65">
+          <p className="mt-3 text-base text-white/65 sm:text-lg">
             Drag IN and OUT to set where the DJ enters and cuts out. Saved
             automatically in your browser.
           </p>
         </div>
 
-        <div className="mt-10 grid gap-10 md:grid-cols-[1fr_min(38vw,420px)] md:items-start">
+        <div className="mt-7 grid gap-8 sm:mt-10 sm:gap-10 md:grid-cols-[1fr_min(38vw,420px)] md:items-start">
           <div>
-            <p className="text-sm font-semibold uppercase tracking-widest text-white/45">
+            <p className="text-xs font-semibold uppercase tracking-widest text-white/45 sm:text-sm">
               TRACK {(index % songs.length) + 1} OF {songs.length}
             </p>
-            <h2 className="mt-2 font-display text-3xl uppercase leading-none text-white md:text-5xl">
+            <h2 className="mt-2 font-display text-2xl uppercase leading-none text-white sm:text-3xl md:text-5xl">
               {currentSong.title}
             </h2>
-            <p className="mt-2 text-xl text-white/60">{currentSong.artist}</p>
+            <p className="mt-2 text-base text-white/60 sm:text-xl">
+              {currentSong.artist}
+            </p>
 
-            <div className="mt-8">
+            <div className="mt-6 sm:mt-8">
               <WaveformBar
                 songId={currentSong.id}
                 durationSec={currentSong.durationSec}
@@ -241,11 +243,11 @@ export default function TunePage() {
               />
             </div>
 
-            <div className="mt-10 flex flex-wrap items-center gap-4">
+            <div className="mt-7 grid grid-cols-2 gap-3 sm:mt-10 sm:flex sm:flex-wrap sm:items-center sm:gap-4">
               <button
                 type="button"
                 onClick={handleTogglePlay}
-                className="rounded-2xl bg-lime px-7 py-4 font-display text-3xl text-ink transition hover:opacity-90"
+                className="col-span-2 rounded-2xl bg-lime px-5 py-3 font-display text-2xl text-ink transition hover:opacity-90 sm:px-7 sm:py-4 sm:text-3xl"
               >
                 {listening ? "❚❚ PAUSE" : "▶ START LISTENING"}
               </button>
@@ -253,7 +255,7 @@ export default function TunePage() {
               <button
                 type="button"
                 onClick={handleSaveAndNext}
-                className="rounded-2xl border-2 border-lime px-7 py-4 font-display text-3xl text-lime transition hover:bg-lime hover:text-ink"
+                className="col-span-2 rounded-2xl border-2 border-lime px-5 py-3 font-display text-2xl text-lime transition hover:bg-lime hover:text-ink sm:px-7 sm:py-4 sm:text-3xl"
               >
                 {savedNotice ? "SAVED ✓" : "SAVE & NEXT →"}
               </button>
@@ -261,7 +263,7 @@ export default function TunePage() {
               <button
                 type="button"
                 onClick={handleSkip}
-                className="rounded-2xl border-2 border-white/25 px-6 py-4 font-display text-2xl text-white/75 transition hover:border-white/60 hover:text-white"
+                className="rounded-2xl border-2 border-white/25 px-4 py-3 font-display text-xl text-white/75 transition hover:border-white/60 hover:text-white sm:px-6 sm:py-4 sm:text-2xl"
               >
                 SKIP
               </button>
@@ -269,7 +271,7 @@ export default function TunePage() {
               <button
                 type="button"
                 onClick={handleShuffle}
-                className="rounded-2xl border-2 border-white/25 px-6 py-4 font-display text-2xl text-white/75 transition hover:border-lime hover:text-lime"
+                className="rounded-2xl border-2 border-white/25 px-4 py-3 font-display text-xl text-white/75 transition hover:border-lime hover:text-lime sm:px-6 sm:py-4 sm:text-2xl"
               >
                 SHUFFLE
               </button>

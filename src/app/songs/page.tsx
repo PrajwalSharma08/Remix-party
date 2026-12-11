@@ -10,12 +10,15 @@ export const metadata = {
 export default function SongsIndexPage() {
   return (
     <div className="naux-root min-h-dvh bg-ink font-sans text-white">
-      <main className="mx-auto min-h-dvh max-w-4xl px-6 py-12 md:px-10">
-        <Link href="/" className="font-display text-3xl tracking-wide text-lime">
+      <main className="mx-auto min-h-dvh max-w-4xl px-4 py-8 sm:px-6 sm:py-12 md:px-10">
+        <Link
+          href="/"
+          className="font-display text-2xl tracking-wide text-lime sm:text-3xl"
+        >
           {BRAND.name}
         </Link>
 
-        <h1 className="mt-10 font-display text-[48px] uppercase leading-[0.9] md:text-[clamp(56px,7vw,96px)]">
+        <h1 className="mt-8 font-display text-[clamp(36px,9.5vw,96px)] uppercase leading-[0.9] sm:mt-10">
           PARTY SONG LISTS
         </h1>
 

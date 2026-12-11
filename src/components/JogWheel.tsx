@@ -45,7 +45,7 @@ export function JogWheel({
       type="button"
       onClick={onClick}
       aria-label={`Deck ${deckSide} jog wheel — ${title}`}
-      className="group relative flex h-24 w-24 shrink-0 items-center justify-center rounded-full focus:outline-none sm:h-28 sm:w-28"
+      className="group relative flex h-16 w-16 shrink-0 items-center justify-center rounded-full focus:outline-none sm:h-24 sm:w-24 md:h-28 md:w-28"
     >
       {/* Progress LED Ring */}
       <svg

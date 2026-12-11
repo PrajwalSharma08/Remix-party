@@ -29,9 +29,10 @@ export default function RefundsPage() {
 
       <h2>{BRAND.displayName} never charges for music</h2>
       <p>
-        All music streams directly from official YouTube uploads via the public
-        YouTube embed player. If you have YouTube Premium in your browser,
-        playback runs ad-free automatically.
+        Ad-Free sets stream directly via the public Audius API, local audio
+        files, or custom MP3 URLs with zero ads. Optional YouTube playback runs
+        via the official YouTube embed player (ad-free when signed into YouTube
+        Premium in your browser).
       </p>
 
       <h2>Questions</h2>

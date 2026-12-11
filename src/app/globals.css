@@ -279,6 +279,35 @@ main[data-paused] .pulse-glow {
   cursor: ew-resize;
 }
 
+.dj-fader {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  outline: none;
+}
+.dj-fader::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--fader-color, var(--color-lime));
+  border: 2px solid #06080d;
+  box-shadow: 0 0 10px rgba(0, 229, 255, 0.4);
+  cursor: pointer;
+}
+.dj-fader::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--fader-color, var(--color-lime));
+  border: 2px solid #06080d;
+  box-shadow: 0 0 10px rgba(0, 229, 255, 0.4);
+  cursor: pointer;
+}
+
 /* Dual Hidden YouTube Players */
 .naux-players {
   opacity: 0;
