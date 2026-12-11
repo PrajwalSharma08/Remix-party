@@ -20,10 +20,14 @@ function mapAudiusTrack(
   const dur = Math.max(60, Math.round(t.duration || 180));
   const hookStart = Math.max(10, Math.min(dur - 25, Math.round(dur * 0.22)));
   const hookEnd = Math.min(dur - 5, hookStart + 62);
+  const cleanTitle = (t.title || "Untitled Mix")
+    .replace(/_/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
   return {
     id: `audius-${t.id}`,
     youtubeId: `audius-${t.id}`,
-    title: (t.title || "Untitled Mix").slice(0, 64),
+    title: cleanTitle.slice(0, 64) || "Untitled Mix",
     artist: t.user?.name || "Audius DJ",
     language,
     genres: ["dance", "party"],

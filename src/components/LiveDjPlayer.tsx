@@ -1290,7 +1290,7 @@ export function LiveDjPlayer({
           <div className="min-w-0 flex-1">
             <h2
               title={song.title}
-              className="line-clamp-2 font-display text-[clamp(20px,5.2vw,36px)] uppercase leading-[0.95] tracking-wide text-white lg:text-[clamp(22px,2.4vw,36px)]"
+              className="line-clamp-2 break-words [overflow-wrap:anywhere] font-display text-[clamp(20px,5.2vw,36px)] uppercase leading-[0.95] tracking-wide text-white lg:text-[clamp(22px,2.4vw,36px)]"
             >
               {song.title}
             </h2>
@@ -1575,11 +1575,17 @@ export function LiveDjPlayer({
             </div>
 
             {/* Real Web Audio 3-Band EQ & Filter */}
-            <div className="grid grid-cols-2 gap-x-3 gap-y-2 rounded-2xl border border-white/10 bg-black/35 p-2.5 lg:grid-cols-1 lg:gap-y-1.5">
-              <div className="flex items-center gap-2">
-                <span className="w-9 shrink-0 font-mono text-[10px] font-bold text-white/60 sm:w-11">
-                  BASS
-                </span>
+            <div className="grid grid-cols-2 gap-3 rounded-2xl border border-white/10 bg-black/35 p-3 lg:grid-cols-1 lg:gap-y-1.5 lg:p-2.5">
+              <div className="flex flex-col gap-1 lg:flex-row lg:items-center lg:gap-2">
+                <div className="flex items-center justify-between lg:contents">
+                  <span className="font-mono text-[10px] font-bold text-white/60 lg:w-11 lg:shrink-0">
+                    BASS
+                  </span>
+                  <span className="font-mono text-[10px] tabular-nums text-white/55 lg:order-3 lg:w-12 lg:shrink-0 lg:text-right">
+                    {eqBass > 0 ? "+" : ""}
+                    {eqBass}dB
+                  </span>
+                </div>
                 <input
                   type="range"
                   min={-12}
@@ -1588,18 +1594,20 @@ export function LiveDjPlayer({
                   aria-label="BASS"
                   onChange={(e) => setEqBass(Number(e.target.value))}
                   style={{ "--fader-color": "var(--color-lime)" } as React.CSSProperties}
-                  className="dj-fader min-w-0 flex-1 cursor-pointer"
+                  className="dj-fader w-full cursor-pointer lg:order-2 lg:min-w-0 lg:flex-1"
                 />
-                <span className="w-10 shrink-0 text-right font-mono text-[10px] tabular-nums text-white/55 sm:w-12">
-                  {eqBass > 0 ? "+" : ""}
-                  {eqBass}dB
-                </span>
               </div>
 
-              <div className="flex items-center gap-2">
-                <span className="w-9 shrink-0 font-mono text-[10px] font-bold text-white/60 sm:w-11">
-                  MID
-                </span>
+              <div className="flex flex-col gap-1 lg:flex-row lg:items-center lg:gap-2">
+                <div className="flex items-center justify-between lg:contents">
+                  <span className="font-mono text-[10px] font-bold text-white/60 lg:w-11 lg:shrink-0">
+                    MID
+                  </span>
+                  <span className="font-mono text-[10px] tabular-nums text-white/55 lg:order-3 lg:w-12 lg:shrink-0 lg:text-right">
+                    {eqMid > 0 ? "+" : ""}
+                    {eqMid}dB
+                  </span>
+                </div>
                 <input
                   type="range"
                   min={-12}
@@ -1608,18 +1616,20 @@ export function LiveDjPlayer({
                   aria-label="MID"
                   onChange={(e) => setEqMid(Number(e.target.value))}
                   style={{ "--fader-color": "var(--color-lime)" } as React.CSSProperties}
-                  className="dj-fader min-w-0 flex-1 cursor-pointer"
+                  className="dj-fader w-full cursor-pointer lg:order-2 lg:min-w-0 lg:flex-1"
                 />
-                <span className="w-10 shrink-0 text-right font-mono text-[10px] tabular-nums text-white/55 sm:w-12">
-                  {eqMid > 0 ? "+" : ""}
-                  {eqMid}dB
-                </span>
               </div>
 
-              <div className="flex items-center gap-2">
-                <span className="w-9 shrink-0 font-mono text-[10px] font-bold text-white/60 sm:w-11">
-                  HIGH
-                </span>
+              <div className="flex flex-col gap-1 lg:flex-row lg:items-center lg:gap-2">
+                <div className="flex items-center justify-between lg:contents">
+                  <span className="font-mono text-[10px] font-bold text-white/60 lg:w-11 lg:shrink-0">
+                    HIGH
+                  </span>
+                  <span className="font-mono text-[10px] tabular-nums text-white/55 lg:order-3 lg:w-12 lg:shrink-0 lg:text-right">
+                    {eqHigh > 0 ? "+" : ""}
+                    {eqHigh}dB
+                  </span>
+                </div>
                 <input
                   type="range"
                   min={-12}
@@ -1628,18 +1638,21 @@ export function LiveDjPlayer({
                   aria-label="HIGH"
                   onChange={(e) => setEqHigh(Number(e.target.value))}
                   style={{ "--fader-color": "var(--color-lime)" } as React.CSSProperties}
-                  className="dj-fader min-w-0 flex-1 cursor-pointer"
+                  className="dj-fader w-full cursor-pointer lg:order-2 lg:min-w-0 lg:flex-1"
                 />
-                <span className="w-10 shrink-0 text-right font-mono text-[10px] tabular-nums text-white/55 sm:w-12">
-                  {eqHigh > 0 ? "+" : ""}
-                  {eqHigh}dB
-                </span>
               </div>
 
-              <div className="flex items-center gap-2">
-                <span className="w-9 shrink-0 font-mono text-[10px] font-bold text-white/60 sm:w-11">
-                  FILTER
-                </span>
+              <div className="flex flex-col gap-1 lg:flex-row lg:items-center lg:gap-2">
+                <div className="flex items-center justify-between lg:contents">
+                  <span className="font-mono text-[10px] font-bold text-white/60 lg:w-11 lg:shrink-0">
+                    FILTER
+                  </span>
+                  <span className="font-mono text-[10px] tabular-nums text-white/55 lg:order-3 lg:w-12 lg:shrink-0 lg:text-right">
+                    {eqFilter >= 98
+                      ? "OPEN"
+                      : `${mapFilterSliderToHz(eqFilter)}Hz`}
+                  </span>
+                </div>
                 <input
                   type="range"
                   min={0}
@@ -1648,13 +1661,8 @@ export function LiveDjPlayer({
                   aria-label="FILTER"
                   onChange={(e) => setEqFilter(Number(e.target.value))}
                   style={{ "--fader-color": "var(--color-lime)" } as React.CSSProperties}
-                  className="dj-fader min-w-0 flex-1 cursor-pointer"
+                  className="dj-fader w-full cursor-pointer lg:order-2 lg:min-w-0 lg:flex-1"
                 />
-                <span className="w-10 shrink-0 text-right font-mono text-[10px] tabular-nums text-white/55 sm:w-12">
-                  {eqFilter >= 98
-                    ? "OPEN"
-                    : `${mapFilterSliderToHz(eqFilter)}Hz`}
-                </span>
               </div>
             </div>
 
@@ -1815,14 +1823,14 @@ export function LiveDjPlayer({
 
         {/* Bottom Up-Next Crate & Agent Strip */}
         <footer className="relative z-20 flex flex-col gap-3 rounded-2xl border border-white/15 bg-[#0b0f17]/90 px-4 py-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+            <div className="flex min-w-0 items-center gap-2.5 sm:flex-1">
               <span className="shrink-0 rounded-full border border-lime/50 bg-lime/10 px-2.5 py-0.5 font-display text-base tracking-wide text-lime">
                 AI DJ
               </span>
               <p
                 key={agentMsg}
-                className="ticker-in truncate font-mono text-xs font-semibold uppercase tracking-wider text-white/75 sm:text-sm"
+                className="ticker-in min-w-0 flex-1 truncate font-mono text-xs font-semibold uppercase tracking-wider text-white/75 sm:text-sm"
               >
                 {isPaused
                   ? `PAUSED AT ${formatTime(liveDeck === "A" ? timeA : timeB)}. RESUME PICKS UP HERE`

@@ -656,7 +656,7 @@ export function PartyWizard() {
 
   if (screen === "recap") {
     return (
-      <div className="naux-root min-h-dvh bg-ink font-sans text-white">
+      <div className="naux-root min-h-dvh overflow-x-hidden bg-ink font-sans text-white">
         <ShaadiDecor on={shaadi} occasion={occasion} burstKey={0} calm />
         <main className="mx-auto flex min-h-dvh max-w-6xl flex-col px-4 pb-20 pt-6 sm:px-6 sm:pt-10 md:px-10">
           <header className="flex items-center justify-between gap-2 font-display text-2xl tracking-wide sm:text-3xl">
@@ -731,20 +731,22 @@ export function PartyWizard() {
                 {playedHistory.map((s, idx) => (
                   <li
                     key={`${s.id}-${idx}`}
-                    className="flex items-center justify-between border-b-2 border-white/10 py-3"
+                    className="flex items-center justify-between gap-3 border-b-2 border-white/10 py-3"
                   >
-                    <div className="flex items-center gap-4">
-                      <span className="w-6 text-right text-base font-semibold tabular-nums text-white/40">
+                    <div className="flex min-w-0 flex-1 items-center gap-3 sm:gap-4">
+                      <span className="w-6 shrink-0 text-right text-sm font-semibold tabular-nums text-white/40 sm:text-base">
                         {idx + 1}
                       </span>
-                      <div>
-                        <p className="font-display text-2xl uppercase text-white">
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate font-display text-xl uppercase text-white sm:text-2xl">
                           {s.title}
                         </p>
-                        <p className="text-sm text-white/55">{s.artist}</p>
+                        <p className="truncate text-xs text-white/55 sm:text-sm">
+                          {s.artist}
+                        </p>
                       </div>
                     </div>
-                    <span className="text-sm tabular-nums text-white/45">
+                    <span className="shrink-0 text-xs tabular-nums text-white/45 sm:text-sm">
                       {formatTime(s.hookStart)}–{formatTime(s.hookEnd)}
                     </span>
                   </li>
