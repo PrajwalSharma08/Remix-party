@@ -1211,7 +1211,7 @@ export function LiveDjPlayer({
 
     if (!song) {
       return (
-        <div className="flex flex-col items-center justify-center rounded-3xl border-2 border-white/10 bg-[#0c1018]/90 p-6 text-center">
+        <div className="flex min-w-0 flex-col items-center justify-center rounded-3xl border-2 border-white/10 bg-[#0c1018]/90 p-6 text-center">
           <p className="font-display text-xl uppercase tracking-wider text-white/40">
             DECK {side} · STANDBY
           </p>
@@ -1227,7 +1227,7 @@ export function LiveDjPlayer({
 
     return (
       <div
-        className={`relative flex flex-col justify-between rounded-3xl border-2 p-4 transition-all duration-300 sm:p-5 ${
+        className={`relative flex min-w-0 flex-col justify-between rounded-3xl border-2 p-4 transition-all duration-300 sm:p-5 ${
           isLive
             ? "bg-[#0d121c]/95 shadow-[0_0_40px_var(--naux-glow)]"
             : "border-white/15 bg-[#0a0d14]/85 opacity-85"
@@ -1524,7 +1524,7 @@ export function LiveDjPlayer({
           {renderDeckPanel("A")}
 
           {/* CENTER: DJ MIXER + REAL 3-BAND EQ */}
-          <div className="flex flex-col justify-between gap-3 rounded-3xl border-2 border-white/15 bg-[#0b0f17]/95 p-4">
+          <div className="flex min-w-0 flex-col justify-between gap-3 rounded-3xl border-2 border-white/15 bg-[#0b0f17]/95 p-4">
             <div className="flex items-center justify-between">
               <p className="font-mono text-[10px] font-bold uppercase tracking-[0.22em] text-white/45">
                 DJ MIXER

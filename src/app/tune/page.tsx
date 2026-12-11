@@ -216,7 +216,7 @@ export default function TunePage() {
         </div>
 
         <div className="mt-7 grid gap-8 sm:mt-10 sm:gap-10 md:grid-cols-[1fr_min(38vw,420px)] md:items-start">
-          <div>
+          <div className="min-w-0">
             <p className="text-xs font-semibold uppercase tracking-widest text-white/45 sm:text-sm">
               TRACK {(index % songs.length) + 1} OF {songs.length}
             </p>
@@ -284,7 +284,7 @@ export default function TunePage() {
             </p>
           </div>
 
-          <div className="w-full">
+          <div className="w-full min-w-0">
             <div className="aspect-video w-full overflow-hidden rounded-3xl border-2 border-white/15 bg-black">
               <div id="remix-tune-yt" className="h-full w-full" />
             </div>

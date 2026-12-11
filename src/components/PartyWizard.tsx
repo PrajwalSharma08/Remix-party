@@ -678,7 +678,7 @@ export function PartyWizard() {
           </header>
 
           <div className="mt-8 grid gap-8 sm:mt-12 sm:gap-10 md:grid-cols-[1.3fr_0.9fr] md:items-start">
-            <div>
+            <div className="min-w-0">
               <h1 className="font-display text-[clamp(36px,9vw,108px)] uppercase leading-[0.9]">
                 THAT WAS THE SET
               </h1>
@@ -754,7 +754,7 @@ export function PartyWizard() {
               </ol>
             </div>
 
-            <div className="rounded-3xl border-2 border-lime/40 bg-lime/5 p-7">
+            <div className="min-w-0 rounded-3xl border-2 border-lime/40 bg-lime/5 p-5 sm:p-7">
               <p className="font-display text-xl uppercase tracking-wider text-lime">
                 GOT 2 MINUTES?
               </p>
